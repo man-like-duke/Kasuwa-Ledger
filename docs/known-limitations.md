@@ -1,0 +1,183 @@
+# Known limitations and deliberate trade-offs
+
+This file records every deliberate security or reliability trade-off. It grows with the
+project; infra and CI entries are added as those layers land.
+
+## Application
+
+### No authentication or authorisation
+The app has no login, sessions or roles. Anyone who can reach the API can read and write the
+ledger. This is acceptable only because the demo is a single-shop portfolio deployment with no
+real customer data, and access is limited by security-group rules to the operator's IP where
+possible. A real deployment needs authentication, per-shop tenancy and an audit log.
+
+### No CSRF protection
+State-changing endpoints accept JSON without a CSRF token. With no cookies or ambient
+credentials there is nothing for a browser to replay automatically; adding cookie-based auth
+would require CSRF protection.
+
+### No rate limiting
+The API and `/metrics` have no request throttling. Host Nginx applies connection limits, but a
+determined client can still exhaust the t3.micro. Acceptable for a demo that is destroyed most
+of the time.
+
+### Money precision
+Money is `Numeric(12, 2)` with `Decimal` arithmetic. PostgreSQL is exact. The test suite runs on
+SQLite, whose `NUMERIC` is stored as floating point, so tests avoid values where binary rounding
+could matter. This is a test-database limitation only, never a production one.
+
+### No idempotency keys
+`POST /sales` and `POST /debts/payments` are not idempotent. A client retry after a timeout can
+duplicate a sale or payment. Stock locking prevents overselling but not duplicate submission.
+The UI disables its buttons in flight, which is not a substitute for server-side idempotency.
+
+### Overpayment is rejected, not credited
+A debt payment above the outstanding balance returns `422 overpayment`. This keeps balances
+non-negative and avoids an untracked customer credit ledger. If credits become a real business
+need, they need their own table and a settlement rule.
+
+### Sales totals are server-side
+Clients choose items, quantities and `paid_amount`; the total and unit prices are taken from the
+catalogue at sale time. Historical prices are snapshotted on `sale_items` so later price changes
+do not rewrite old sales.
+
+### No soft deletes or edit history
+Sales and payments are append-only, but products and customers can be deleted while unreferenced,
+and product prices/stock can be edited without an audit trail. Deletion is refused when sales or
+payments reference the row (`409`), preserving ledger integrity.
+
+### Reports are UTC-only
+A "day" is a UTC calendar day. Nigerian traders work in WAT (UTC+1), so late-evening sales fall
+into the next UTC day. Fixing this needs an explicit shop timezone setting and consistent
+conversion at the boundary.
+
+### CSV formula injection
+Exported cells beginning with `=`, `+`, `-`, `@`, tab or carriage return are prefixed with `'` so
+spreadsheets do not execute them as formulas. The value stays readable but is no longer a formula.
+
+### Metrics are unauthenticated
+`/metrics` has no auth and exposes request paths, status codes and process details. It is bound to
+loopback and scraped by Prometheus on the same host, never published publicly. Path labels use
+route templates (not raw URLs) to avoid unbounded cardinality.
+
+### Logs may contain business data
+JSON access logs include method, route template, status, latency and a client IP. Application
+logs include product/customer/sale identifiers, never request bodies, phone numbers or secrets.
+
+### No pagination guarantees
+List endpoints accept `limit`/`offset` with a hard cap of 500. There is no cursor, so deep
+offsets degrade on large tables. Fine at single-shop scale.
+
+### Demo failure switch
+`BREAK_RELEASE=true` makes `/ready` return 500 while `/health` stays 200. This is a deliberately
+shipped fault-injection switch used to demonstrate automatic rollback. It is never enabled in a
+normal deployment and must be removed if this app ever handles real data.
+
+## Containers
+
+### One uvicorn worker, not two
+The container is capped at 160 MB. A single FastAPI worker plus the uvicorn parent process already
+uses most of that; a second worker would push the cgroup into the OOM killer. The image therefore
+runs `--workers 1`. Raising the limit or moving to a larger instance is required before scaling
+out. The Postgres container is similarly tuned (`shared_buffers=64MB`, `max_connections=20`) to
+fit its 192 MB limit.
+
+### Migrations are exempt from `restart: unless-stopped`
+`migrate` is a one-shot service with `restart: "no"`. Docker's `unless-stopped` policy restarts a
+container even when it exits 0, which would loop `alembic upgrade head` forever. Every long-lived
+service (`db`, `api`) uses `unless-stopped`; the one-shot job does not.
+
+### Database credentials live in `deploy/.env`
+Compose reads Postgres credentials from a host file and derives the API `DATABASE_URL` from them.
+The file is gitignored and must be mode `0600`. This is a local/evidence convenience: in the real
+deployment the password comes from SSM Parameter Store and is injected as an environment variable
+by the host, never written into the repository or the image. There is no Docker secret because no
+Swarm/orchestrator is used.
+
+### Base image tags are not digest-pinned yet
+`app/Dockerfile` defaults to `python:3.12-slim`; the comment in the file shows how to resolve and
+pin the digest. Pinning is mandatory before the image is treated as production-grade, because a
+mutable tag can silently change the runtime.
+
+### Security updates are applied to the base image at build time
+The official `python:3.12-slim` image is rebuilt irregularly. On 2026-12-11 the current base
+(cut 2026-11-24) still carried fixable HIGH CVEs in glibc, OpenSSL and zstd, which the Trivy
+gate correctly rejected. The runtime stage therefore runs a targeted
+`apt-get install --only-upgrade` for those packages. The versions are intentionally unpinned
+(`# hadolint ignore=DL3008`): the security candidate *is* the fix, and pinning a Debian point
+release breaks the build the moment Debian supersedes it. This adds a small layer, needs
+network access at build time, and does not by itself make the image reproducible — digest-pinning
+the base (and, if strict reproducibility is wanted, pinning these versions too) is required.
+Remove the layer once the upstream image ships the fixes.
+
+### The API container is hardened, the database container is not
+The API runs read-only (`read_only: true`), with `cap_drop: ALL`, `no-new-privileges` and a
+`/tmp` tmpfs. The official Postgres image cannot run with all capabilities dropped (its entrypoint
+needs to `chown` and drop privileges), so `db` keeps the image's defaults; it is a trusted upstream
+image and publishes no port.
+
+### No TLS or monitoring in compose yet
+Only `127.0.0.1:8000` is published. TLS termination, security headers at the edge and the
+Prometheus/Grafana/node-exporter stack are added with the host Nginx layer; until then `/metrics`
+is reachable only via the loopback port.
+
+### Data volume is not backed up
+Postgres writes to the named volume `db_data` on the instance root disk. Durability depends on the
+S3 backups bucket and the snapshot timer added with the infrastructure stack; until then, losing
+the instance loses the ledger.
+
+## CI and supply chain
+
+### Actions are pinned by commit SHA, not tag
+Every `uses:` in `.github/workflows/ci.yml` is pinned to a full commit SHA resolved with
+`git ls-remote`, with the human-readable tag in a trailing comment. Dependabot keeps the pins
+current. A mutable tag can be moved by an upstream compromise; a SHA cannot.
+
+### SAST uses a small local ruleset, not a large registry ruleset
+CI runs only `.semgrep/rules.yml`, which keeps the gate deterministic and offline-friendly (no
+Semgrep registry call). The trade-off is coverage: these rules target the highest-risk sinks for
+this codebase (eval/exec, shell injection, SQL string interpolation, unsafe pickle/YAML,
+FastAPI debug mode, and wildcard CORS with credentials) and are not a substitute for a broad
+ruleset. Adding `p/python` is possible but reintroduces a network dependency and a ruleset that
+changes outside the repository; if that is wanted, mirror the rules into `.semgrep/` instead.
+
+### gitleaks is free for personal accounts only
+`gitleaks/gitleaks-action` requires a `GITLEAKS_LICENSE` secret when the repository belongs to an
+organization. Personal accounts do not need it. CI passes the secret through; an organization
+without it will fail the `secrets` job with an explicit license error.
+
+### Trivy scans only fixed HIGH/CRITICAL issues
+`ignore-unfixed: true` means images are not blocked on vulnerabilities with no upstream fix.
+Severities below HIGH are not enforced. `.trivyignore` is currently empty; any entry added must
+carry a reason and review date, and ignoring a fixable issue weakens the gate. The vulnerability
+database is downloaded at scan time, so scans depend on network access and a fresh DB.
+
+### pip-audit audits direct, pinned dependencies
+`pip-audit -r requirements.txt` resolves and audits the runtime requirement set. It does not
+audit the dev dependencies or the base image (Trivy covers the image). A vulnerability without a
+fix still fails the job; silencing it requires a documented, time-boxed ignore.
+
+### Publishing happens on every main push
+The `publish` job runs for any push to `main`, including documentation-only changes, and pushes
+`ghcr.io/<owner>/<repo>:sha-<full-sha>`. Tags are immutable per commit and `:latest` is never
+used, but GHCR storage grows without a retention policy; prune old SHA tags periodically. Images
+get a signed provenance attestation (`id-token: write` on that job only) but are not cosign-signed
+and have no SBOM attestation yet.
+
+### `packages: write` is scoped to one job
+The workflow default is `contents: read`. Only `publish` adds `packages: write` (and
+`id-token: write` for provenance). PR workflows run with read-only tokens and no registry
+credentials.
+
+### Dependabot points at Terraform directories that do not exist yet
+The `terraform` entries for `/infra/bootstrap` and `/infra/envs/prod` start producing updates only
+after those stacks are added; until then Dependabot reports nothing for them.
+
+### Branch protection is manual
+`docs/branch-protection.md` documents the exact UI steps. Nothing in the repository enforces
+protection; a repository admin can still merge without checks until the ruleset is created.
+
+### CI job names are the branch-protection contract
+Renaming a job (for example `lint-test (ruff, pytest)`) silently removes it from the required
+checks, because GitHub matches on the displayed name. Update branch protection whenever a job
+name changes.

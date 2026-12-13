@@ -1,0 +1,10 @@
+title = "Kasuwa Ledger gitleaks configuration"
+
+[extend]
+# Keep the upstream rule set; only add narrowly scoped allowlists below.
+useDefault = true
+
+[[allowlists]]
+description = "Documented placeholder value in the compose env template is not a credential"
+paths = ['''deploy/\.env\.example''']
+regexes = ['''replace-with-a-long-random-password''']

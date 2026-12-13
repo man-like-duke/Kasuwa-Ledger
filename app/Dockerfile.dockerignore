@@ -1,0 +1,30 @@
+# Dockerfile-specific ignore file for `docker build -f app/Dockerfile .`.
+#
+# The compose build context is the repository root because the image needs requirements.txt,
+# alembic.ini and app/. Docker only honours `app/.dockerignore` when the context is `app/`,
+# which cannot see those files. With a root context, BuildKit reads
+# `<Dockerfile-name>.dockerignore` beside the Dockerfile — this file.
+
+**/__pycache__
+**/*.py[cod]
+**/.pytest_cache
+**/.ruff_cache
+.venv
+.venv-clean
+.venv*/
+.git
+.gitignore
+.github
+.idea
+.vscode
+deploy
+docs
+tests
+*.md
+Makefile
+pyproject.toml
+.env
+.env.*
+*.db
+*.sqlite3
+*.log

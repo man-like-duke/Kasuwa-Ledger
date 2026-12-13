@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Kasuwa Ledger</title>
+    <link rel="stylesheet" href="/static/styles.css" />
+    <script src="/static/app.js" defer></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">KL</span>
+        <div>
+          <h1>Kasuwa Ledger</h1>
+          <p class="muted">Sales, stock and customer debt — one small shop at a time.</p>
+        </div>
+      </div>
+      <nav class="topbar-actions">
+        <a class="ghost" href="/reports/export.csv">Download CSV</a>
+        <a class="ghost" href="/docs">API docs</a>
+        <button id="refresh-all" class="ghost" type="button">Refresh</button>
+      </nav>
+    </header>
+
+    <div id="message" class="message" role="status" aria-live="polite" hidden></div>
+
+    <main class="layout">
+      <section class="stats" aria-label="Daily summary">
+        <article class="stat">
+          <p class="stat-label">Revenue today</p>
+          <p class="stat-value" id="stat-revenue">—</p>
+        </article>
+        <article class="stat">
+          <p class="stat-label">Cash collected</p>
+          <p class="stat-value" id="stat-cash">—</p>
+        </article>
+        <article class="stat">
+          <p class="stat-label">Outstanding debt</p>
+          <p class="stat-value" id="stat-debt">—</p>
+        </article>
+        <article class="stat">
+          <p class="stat-label">Items sold</p>
+          <p class="stat-value" id="stat-items">—</p>
+        </article>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2>Record a sale</h2>
+          <span class="hint">Leave the customer empty only when the sale is fully paid.</span>
+        </div>
+
+        <div class="sale-builder">
+          <div class="field">
+            <label for="sale-product">Product</label>
+            <select id="sale-product"></select>
+          </div>
+          <div class="field narrow">
+            <label for="sale-qty">Quantity</label>
+            <input id="sale-qty" type="number" min="1" step="1" value="1" />
+          </div>
+          <div class="field narrow">
+            <label for="sale-price">Unit price</label>
+            <input id="sale-price" type="text" readonly value="—" />
+          </div>
+          <button id="add-line" class="secondary" type="button">Add line</button>
+        </div>
+
+        <table class="table compact">
+          <thead>
+            <tr>
+              <th>Item</th>
+              <th class="right">Qty</th>
+              <th class="right">Line total</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="cart-lines">
+            <tr class="empty"><td colspan="4">No lines yet.</td></tr>
+          </tbody>
+        </table>
+
+        <div class="sale-footer">
+          <p class="total">Total <strong id="cart-total">₦0.00</strong></p>
+          <div class="field">
+            <label for="sale-customer">Customer (optional)</label>
+            <select id="sale-customer">
+              <option value="">Walk-in / paid in full</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="sale-paid">Amount paid</label>
+            <input id="sale-paid" type="number" min="0" step="0.01" value="0" />
+          </div>
+          <button id="sale-submit" type="button">Record sale</button>
+        </div>
+      </section>
+
+      <section class="grid-two">
+        <section class="card">
+          <div class="card-head">
+            <h2>Stock</h2>
+            <span class="hint">Prices are in naira.</span>
+          </div>
+          <form id="product-form" class="stack">
+            <div class="field">
+              <label for="product-name">Product name</label>
+              <input id="product-name" name="name" required maxlength="120" />
+            </div>
+            <div class="grid-two tight">
+              <div class="field">
+                <label for="product-sku">SKU</label>
+                <input id="product-sku" name="sku" required maxlength="64" placeholder="RICE-50" />
+              </div>
+              <div class="field">
+                <label for="product-price">Unit price</label>
+                <input id="product-price" name="unit_price" type="number" min="0" step="0.01" required />
+              </div>
+            </div>
+            <div class="field">
+              <label for="product-stock">Opening stock</label>
+              <input id="product-stock" name="stock_qty" type="number" min="0" step="1" value="0" required />
+            </div>
+            <button type="submit">Add product</button>
+          </form>
+
+          <table class="table">
+            <thead>
+              <tr>
+                <th>Product</th>
+                <th>SKU</th>
+                <th class="right">Price</th>
+                <th class="right">In stock</th>
+              </tr>
+            </thead>
+            <tbody id="product-list">
+              <tr class="empty"><td colspan="4">No products yet.</td></tr>
+            </tbody>
+          </table>
+        </section>
+
+        <section class="card">
+          <div class="card-head">
+            <h2>Customers</h2>
+            <span class="hint">Phone is optional.</span>
+          </div>
+          <form id="customer-form" class="stack">
+            <div class="field">
+              <label for="customer-name">Customer name</label>
+              <input id="customer-name" name="name" required maxlength="120" />
+            </div>
+            <div class="field">
+              <label for="customer-phone">Phone</label>
+              <input id="customer-phone" name="phone" maxlength="32" placeholder="0803…" />
+            </div>
+            <button type="submit">Add customer</button>
+          </form>
+
+          <h3>Debtors</h3>
+          <table class="table">
+            <thead>
+              <tr>
+                <th>Customer</th>
+                <th>Phone</th>
+                <th class="right">Balance</th>
+              </tr>
+            </thead>
+            <tbody id="debtor-list">
+              <tr class="empty"><td colspan="3">No outstanding debt.</td></tr>
+            </tbody>
+          </table>
+        </section>
+      </section>
+
+      <section class="grid-two">
+        <section class="card">
+          <div class="card-head">
+            <h2>Record a debt payment</h2>
+            <span class="hint">Rejects payments above the balance.</span>
+          </div>
+          <form id="payment-form" class="stack">
+            <div class="field">
+              <label for="payment-customer">Customer</label>
+              <select id="payment-customer" required></select>
+            </div>
+            <div class="field">
+              <label for="payment-amount">Amount</label>
+              <input id="payment-amount" name="amount" type="number" min="0.01" step="0.01" required />
+            </div>
+            <button type="submit">Record payment</button>
+          </form>
+        </section>
+
+        <section class="card">
+          <div class="card-head">
+            <h2>Daily report</h2>
+            <div class="inline">
+              <input id="report-date" type="date" aria-label="Report date" />
+              <button id="report-load" class="secondary" type="button">Load</button>
+            </div>
+          </div>
+          <dl class="report" id="report-detail">
+            <div><dt>Sales</dt><dd id="report-sales">—</dd></div>
+            <div><dt>Revenue</dt><dd id="report-revenue">—</dd></div>
+            <div><dt>Cash collected</dt><dd id="report-cash">—</dd></div>
+            <div><dt>Outstanding debt</dt><dd id="report-debt">—</dd></div>
+          </dl>
+        </section>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2>Recent sales</h2>
+          <span class="hint">Latest 10 transactions.</span>
+        </div>
+        <table class="table">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>When</th>
+              <th>Customer</th>
+              <th class="right">Total</th>
+              <th class="right">Paid</th>
+              <th class="right">Debt</th>
+            </tr>
+          </thead>
+          <tbody id="sale-list">
+            <tr class="empty"><td colspan="6">No sales yet.</td></tr>
+          </tbody>
+        </table>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <p class="muted">Kasuwa Ledger · amounts in Nigerian naira · all times UTC</p>
+    </footer>
+  </body>
+</html>

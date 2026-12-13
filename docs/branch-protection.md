@@ -1,0 +1,123 @@
+# Branch protection for `main`
+
+Do this after the first CI run: GitHub only offers status-check names it has seen at least once.
+
+## Option A — classic branch protection (GitHub UI)
+
+1. Open the repository → **Settings** → **Branches**.
+2. Under **Branch protection rules**, click **Add branch protection rule**.
+3. **Branch name pattern:** `main`.
+4. Enable **Require a pull request before merging**.
+   - **Required approvals:** `1` (use `0` only if you are the sole contributor and rely on the
+     checks below).
+   - Enable **Dismiss stale pull request approvals when new commits are pushed**.
+   - Enable **Require review from Code Owners** once `CODEOWNERS` no longer contains the
+     placeholder handle.
+   - Enable **Require conversation resolution before merging**.
+5. Enable **Require status checks to pass before merging**.
+   - Enable **Require branches to be up to date before merging**.
+   - Add these six checks (exact names from `.github/workflows/ci.yml`):
+
+     | Check to select | Job |
+     |---|---|
+     | `secrets (gitleaks)` | secret scan, full history |
+     | `lint-test (ruff, pytest)` | lint + unit tests |
+     | `sast (semgrep)` | static analysis |
+     | `sca (pip-audit)` | dependency audit |
+     | `dockerfile-lint (hadolint)` | Dockerfile lint |
+     | `build-scan (trivy)` | image build + HIGH/CRITICAL scan |
+
+     Do **not** add `publish (ghcr)`: it only runs on pushes to `main`.
+6. Enable **Do not allow bypassing the above settings**.
+7. Enable **Restrict who can push to matching branches** if you want pushes to go through PRs
+   only; otherwise at minimum keep force pushes blocked (next step).
+8. Leave **Allow force pushes** **unchecked**.
+9. Leave **Allow deletions** **unchecked**.
+10. Click **Create** (or **Save changes**).
+
+## Option B — rulesets (recommended by GitHub)
+
+1. **Settings** → **Rules** → **Rulesets** → **New branch ruleset**.
+2. **Name:** `protect-main`; **Enforcement status:** `Active`.
+3. **Bypass list:** leave empty (no admins, no apps).
+4. **Target branches:** **Add target** → **Include default branch**.
+5. Enable these rules:
+   - **Require a pull request before merging** → required approvals `1`, dismiss stale
+     approvals, require conversation resolution.
+   - **Require status checks to pass** → add the six checks in the table above; enable
+     “Require branches to be up to date”.
+   - **Block force pushes**.
+   - **Restrict deletions**.
+   - **Require code scanning results** (optional, once CodeQL/SARIF is added).
+6. **Create**.
+
+## Verify the protection
+
+1. Push a trivial commit to a branch and open a PR.
+2. Confirm all six checks appear and the merge button is disabled until they pass.
+3. Try `git push --force origin main` from a local clone: GitHub must reject it with
+   `protected branch hook declined`.
+4. Confirm a direct push to `main` is rejected when “Require a pull request” is enabled.
+
+## Make the GHCR package public (after the first successful `publish`)
+
+The `publish` job pushes `ghcr.io/<owner>/<repo>:sha-<full-sha>`. GHCR creates the package
+private by default, so a fresh package is not pullable by the instance or by anyone else until
+its visibility is changed. Do this once, after the first `push` to `main` has produced an image.
+
+1. Open the repository on GitHub.
+2. In the right sidebar, click **Packages** (or go to
+   `https://github.com/<owner>?tab=packages` for a personal account, or
+   `https://github.com/orgs/<org>/packages` for an organization).
+3. Click the `kasuwa-ledger` container package.
+4. Click **Package settings** (right sidebar).
+5. Scroll to **Danger Zone** → **Change visibility** → **Change visibility**.
+6. Choose **Public**, read the warning, type the package name (`kasuwa-ledger`) to confirm, and
+   click **I understand the consequences, change package visibility**.
+7. Still in **Package settings**, under **Manage access** (or **Manage Actions access**), confirm
+   the repository is linked so the `publish` job can keep writing. If it is missing, click
+   **Add repository**, select this repository, and grant **Write**.
+8. (Optional) Add a description and confirm the package shows the repository link, which comes
+   from the `org.opencontainers.image.source` label set in the workflow.
+
+After this, verify anonymously from a machine that is not logged in:
+
+```bash
+docker logout ghcr.io
+docker pull ghcr.io/<owner>/<repo>:sha-<full-sha>
+```
+
+Only make the package public if the image contains no secrets. It is built from this repository
+and `deploy/.env` is excluded by `app/Dockerfile.dockerignore`, so no credentials are baked in.
+
+## Add repository variables (later, when the deploy workflow lands)
+
+`ci.yml` needs **no** repository variables: it uses the automatic `GITHUB_TOKEN` and
+`github.*` context. The variables below are read by the deployment workflow and the host compose
+stack that are added in later tasks. Adding them now is harmless; they are listed so the names
+are fixed before the deploy job is written.
+
+1. Open the repository → **Settings** → **Secrets and variables** → **Actions**.
+2. Select the **Variables** tab (not **Secrets**).
+3. Click **New repository variable** once per row below.
+
+   | Variable | Example value | Consumed by |
+   |---|---|---|
+   | `AWS_REGION` | `eu-west-1` | deploy job (OIDC `aws-actions/configure-aws-credentials`) |
+   | `AWS_ROLE_ARN` | `arn:aws:iam::123456789012:role/kasuwa-deploy` | deploy job; the ARN is an identifier, not a credential |
+   | `IMAGE_REPO` | `ghcr.io/<owner>/<repo>` | `deploy/compose.yml` on the instance |
+   | `DEPLOY_TARGET` | `i-0123456789abcdef0` or an SSM tag such as `Name=kasuwa-prod` | SSM `send-command` target |
+   | `APP_HEALTHCHECK_URL` | `https://kasuwa.example.com/health` | post-deploy smoke test |
+
+4. Do **not** create `GITHUB_TOKEN`; it is injected automatically.
+5. `GITLEAKS_LICENSE` is a **secret**, not a variable, and only required when this repository
+   belongs to an organization. Add it under the **Secrets** tab for an org repo; personal
+   accounts do not need it.
+6. AWS access uses OIDC: store no `AWS_ACCESS_KEY_ID` or `AWS_SECRET_ACCESS_KEY` anywhere.
+
+## Notes
+
+- Check names include the parentheses exactly as displayed in the workflow.
+- Required checks only appear after the workflow has run once on a PR.
+- `CODEOWNERS` currently uses `@your-github-username`; replace it before enabling code-owner
+  reviews, or GitHub will warn that the owner is invalid.

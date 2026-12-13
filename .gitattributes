@@ -1,0 +1,17 @@
+# Normalize line endings. The repository, CI runners and containers are Linux/LF;
+# forcing eol=lf keeps the Windows worktree identical to what CI and Docker see.
+* text=auto eol=lf
+
+# Binary assets (future-proofing; never diffed or converted).
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.woff binary
+*.woff2 binary
+
+# Windows-only scripts would need CRLF if any are added later.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf

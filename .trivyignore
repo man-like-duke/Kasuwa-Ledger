@@ -1,0 +1,14 @@
+# Trivy ignore file for the image scan in .github/workflows/ci.yml.
+#
+# Every entry MUST have a comment immediately above it containing:
+#   - why the vulnerability is not exploitable in this image, and
+#   - a review/expiry date.
+# Entries without a documented reason are rejected in review. Prefer the
+# "ignore-unfixed" scan setting over ignoring fixable issues.
+#
+# Format: one CVE/advisory ID per line.
+#
+# Example (keep commented until genuinely required):
+# CVE-0000-00000
+#   Not reachable: the vulnerable parser is never invoked; no upstream fix yet.
+#   Review 2026-06-30.

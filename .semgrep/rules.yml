@@ -1,0 +1,75 @@
+# Local Semgrep rules. Keep them narrow: CI fails on any finding.
+rules:
+  - id: kasuwa-no-eval-exec
+    languages: [python]
+    severity: ERROR
+    message: >-
+      eval/exec on untrusted input enables arbitrary code execution. Parse data explicitly
+      or use a safe interpreter boundary.
+    patterns:
+      - pattern-either:
+          - pattern: eval(...)
+          - pattern: exec(...)
+
+  - id: kasuwa-subprocess-shell-true
+    languages: [python]
+    severity: ERROR
+    message: >-
+      shell=True routes arguments through a shell and enables command injection. Pass an
+      argument list and leave shell=False.
+    patterns:
+      - pattern: subprocess.$FUNC(..., shell=True, ...)
+
+  - id: kasuwa-sqlalchemy-text-interpolation
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Interpolating values into SQLAlchemy text() allows SQL injection. Use bound
+      parameters (text("... :name"), {"name": value}).
+    patterns:
+      - pattern-either:
+          - pattern: text(f"...")
+          - pattern: text("..." % ...)
+          - pattern: text("...".format(...))
+
+  - id: kasuwa-pickle-loads
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Unpickling untrusted bytes can execute arbitrary code. Use JSON or another
+      data-only format.
+    pattern: pickle.loads(...)
+
+  - id: kasuwa-yaml-unsafe-load
+    languages: [python]
+    severity: ERROR
+    message: >-
+      yaml.load without a safe loader can instantiate arbitrary Python objects.
+      Use yaml.safe_load or Loader=yaml.SafeLoader.
+    patterns:
+      - pattern: yaml.load(...)
+      - pattern-not: yaml.load(..., Loader=yaml.SafeLoader, ...)
+      - pattern-not: yaml.load(..., Loader=$SAFE, ...)
+
+  # FastAPI-specific: debug tracebacks leak file paths, source and locals to clients.
+  - id: kasuwa-fastapi-debug-enabled
+    languages: [python]
+    severity: ERROR
+    message: >-
+      FastAPI(debug=True) returns tracebacks and internal details to clients. Keep debug
+      disabled and drive logging from configuration.
+    patterns:
+      - pattern: FastAPI(..., debug=True, ...)
+
+  # FastAPI-specific: the browser rejects or the server reflects credentials to any origin.
+  # FastAPI registers the class via add_middleware; Starlette uses Middleware(...).
+  - id: kasuwa-fastapi-cors-wildcard-with-credentials
+    languages: [python]
+    severity: ERROR
+    message: >-
+      allow_origins=["*"] together with allow_credentials=True is unsafe: it grants
+      credentialed cross-origin access to every site. List explicit origins instead.
+    pattern-either:
+      - pattern: $APP.add_middleware(CORSMiddleware, ..., allow_origins=["*"], ..., allow_credentials=True, ...)
+      - pattern: Middleware(CORSMiddleware, ..., allow_origins=["*"], ..., allow_credentials=True, ...)
+      - pattern: CORSMiddleware(..., allow_origins=["*"], ..., allow_credentials=True, ...)

@@ -1,0 +1,8 @@
+# Default owner for every path. Update when ownership changes.
+# Enabling "Require review from Code Owners" in branch protection uses this file.
+
+*                    @man-like-duke
+/.github/            @man-like-duke
+/app/                @man-like-duke
+/deploy/             @man-like-duke
+/infra/              @man-like-duke

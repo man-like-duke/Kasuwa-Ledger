@@ -1,0 +1,32 @@
+# Pre-commit hooks. Install once with: pre-commit install
+default_install_hook_types: [pre-commit, pre-push]
+fail_fast: false
+
+repos:
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.30.1
+    hooks:
+      - id: gitleaks
+
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.6
+    hooks:
+      - id: ruff
+        args: [--fix]
+      - id: ruff-format
+
+  # Runs shellcheck in the pinned Docker image; Docker must be running locally.
+  - repo: https://github.com/koalaman/shellcheck-precommit
+    rev: v0.12.0
+    hooks:
+      - id: shellcheck
+
+  # Uses the locally installed terraform binary; no Terraform stacks exist yet.
+  - repo: local
+    hooks:
+      - id: terraform-fmt
+        name: terraform fmt
+        entry: terraform fmt -recursive -check -diff
+        language: system
+        files: \.tf$
+        pass_filenames: false
