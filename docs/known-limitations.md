@@ -116,15 +116,54 @@ The API runs read-only (`read_only: true`), with `cap_drop: ALL`, `no-new-privil
 needs to `chown` and drop privileges), so `db` keeps the image's defaults; it is a trusted upstream
 image and publishes no port.
 
-### No TLS or monitoring in compose yet
-Only `127.0.0.1:8000` is published. TLS termination, security headers at the edge and the
-Prometheus/Grafana/node-exporter stack are added with the host Nginx layer; until then `/metrics`
-is reachable only via the loopback port.
+### Monitoring has no Alertmanager and no notification path
+The stack runs Prometheus, Grafana and node-exporter, but no Alertmanager: it is too heavy for a
+1 GB instance. The four rules in `deploy/prometheus/alerts.yml` fire inside Prometheus and are
+visible on the Prometheus `/alerts` page and the provisioned Grafana dashboard, but nothing
+emails or pages anyone. Checking the UI over SSM port forwarding, or running
+`deploy/scripts/alert-drill.sh`, is the only way to see an alert. Grafana's own alerting (which
+could notify without Alertmanager) is not configured.
+
+### TLS is terminated outside the compose stack
+Only `127.0.0.1:8000` (API) and `127.0.0.1:3000` (Grafana) are published. TLS termination and
+security headers are added with the host Nginx layer; until then both UIs are loopback-only and
+the intended remote access path is SSM port forwarding. Prometheus publishes no port at all.
+
+### Monitoring fits a 1 GB instance only at steady state
+Memory limits add up to 704m: db 192m, api 160m, prometheus 160m, grafana 160m, node-exporter
+32m; `migrate` is one-shot. Docker, the kernel and page cache need the rest of the 1 GB.
+Prometheus keeps 3 days of data and Grafana can approach its 160m limit on first dashboard load.
+This is a deliberate trade-off; a larger host or managed monitoring would be safer.
+
+### Alerts depend on a textfile metric the application does not emit
+`BackupStale` and the backup-age panel read `kasuwa_backup_last_success_timestamp_seconds`. The
+backup job must write `/var/lib/node_exporter/textfile_collector/kasuwa_backup.prom` on the host
+(Unix line endings, epoch seconds). If the file is missing the series does not exist,
+`BackupStale` never fires and the panel is empty, so a backup job that stopped running entirely
+looks healthy. `node_textfile_scrape_error` exposes a malformed file.
+
+### node-exporter mounts the host root read-only
+Reporting CPU, memory, swap and disk needs `/proc`, `/sys` and `/`. The root mount is read-only
+but gives the container read access to every host file; it drops all capabilities, runs as
+`nobody` and cannot write to the host. This is the standard node-exporter deployment.
+
+### Disk and swap queries assume a Linux host
+`DiskAbove80` and the disk panel select `mountpoint="/"`. On Docker Desktop the root filesystem
+label differs, so the panel is empty locally; the compose stack targets Linux. An instance
+without a swap file reports swap used as 0, so the swap panel stays flat.
+
+### The backup directory is a host bind mount
+`node-exporter` bind-mounts `/var/lib/node_exporter/textfile_collector` read-only. If the directory
+is missing Docker creates it root-owned, which may not be writable by the backup job; a production
+host should create it deliberately with permissions that let the backup job write and node-exporter
+read. A malformed file (for example CRLF line endings) surfaces as
+`node_textfile_scrape_error 1` rather than as a missing alert.
 
 ### Data volume is not backed up
 Postgres writes to the named volume `db_data` on the instance root disk. Durability depends on the
 S3 backups bucket and the snapshot timer added with the infrastructure stack; until then, losing
-the instance loses the ledger.
+the instance loses the ledger. `BackupStale` only proves that the backup job wrote a timestamp; it
+does not verify the contents or restorability of a backup.
 
 ## CI and supply chain
 

@@ -1,0 +1,27 @@
+# Prometheus configuration for the single-node Kasuwa Ledger stack.
+#
+# Scrape targets are compose service names, so everything stays on the internal
+# network: only Grafana is published, and only on 127.0.0.1.
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  external_labels:
+    stack: kasuwa-ledger
+
+rule_files:
+  - /etc/prometheus/alerts.yml
+
+scrape_configs:
+  # Application metrics: http_requests_total, http_request_duration_seconds, ...
+  - job_name: api
+    metrics_path: /metrics
+    static_configs:
+      - targets:
+          - api:8000
+
+  # Host metrics (CPU, memory, swap, filesystems) and the textfile collector,
+  # which publishes kasuwa_backup_last_success_timestamp_seconds.
+  - job_name: node
+    static_configs:
+      - targets:
+          - node-exporter:9100

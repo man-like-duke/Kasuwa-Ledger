@@ -72,6 +72,71 @@ sleep 5
 curl -i http://127.0.0.1:8000/ready      # HTTP 200 again
 ```
 
+### Monitoring
+
+The same compose file starts a monitoring stack sized for a 1 GB instance:
+
+| Service | `mem_limit` | Published |
+|---|---|---|
+| `prometheus` | 160m | no — compose network only |
+| `grafana` | 160m | `127.0.0.1:3000` |
+| `node-exporter` | 32m | no — compose network only |
+
+Prometheus scrapes `api:8000/metrics` and `node-exporter:9100`, keeps 3 days of data and loads
+the four rules in `deploy/prometheus/alerts.yml` (`KasuwaApiDown`, `HighErrorRate`, `DiskAbove80`,
+`BackupStale`). There is no Alertmanager; alerts are visible in the Prometheus and Grafana UIs.
+
+Grafana is provisioned from files: the `prometheus` datasource and the `Kasuwa Ledger` dashboard
+(request rate, p95 latency, 5xx ratio, CPU, memory, swap used, disk used, backup age). Anonymous
+access is disabled, so set `GRAFANA_ADMIN_PASSWORD` in `deploy/.env` before `make up`.
+
+The backup job (not part of this stack) publishes its success time as a textfile metric:
+
+```bash
+sudo mkdir -p /var/lib/node_exporter/textfile_collector
+now=$(date +%s)
+printf '# TYPE kasuwa_backup_last_success_timestamp_seconds gauge\nkasuwa_backup_last_success_timestamp_seconds %s\n' "$now" \
+  | sudo tee /var/lib/node_exporter/textfile_collector/kasuwa_backup.prom >/dev/null
+```
+
+`BackupStale` fires after 93600 s (26 h) without an update. If the file never exists the series
+is absent and the alert cannot fire — see `docs/known-limitations.md`.
+
+Validate the Prometheus config and rules with the pinned image (no server required):
+
+```bash
+docker run --rm -v "$PWD/deploy/prometheus:/etc/prometheus:ro" \
+  --entrypoint promtool prom/prometheus:v3.17.0 check config /etc/prometheus/prometheus.yml
+docker run --rm -v "$PWD/deploy/prometheus:/etc/prometheus:ro" \
+  --entrypoint promtool prom/prometheus:v3.17.0 check rules /etc/prometheus/alerts.yml
+# or simply: make check-monitoring
+```
+
+Run the alert drill — it stops `api`, waits for `KasuwaApiDown` to fire, restarts `api` and waits
+for the alert to resolve:
+
+```bash
+make drill          # bash deploy/scripts/alert-drill.sh
+```
+
+The script polls Prometheus from inside the compose network because Prometheus publishes no port.
+
+### Reach Grafana without opening a port
+
+Grafana listens on `127.0.0.1:3000` on the instance. Forward it through SSM Session Manager:
+
+```bash
+aws ssm start-session \
+  --target i-0123456789abcdef0 \
+  --region eu-west-1 \
+  --document-name AWS-StartPortForwardingSession \
+  --parameters '{"portNumber":["3000"],"localPortNumber":["3000"]}'
+```
+
+Then browse `http://127.0.0.1:3000` and sign in with `GRAFANA_ADMIN_USER` /
+`GRAFANA_ADMIN_PASSWORD`. Use the same pattern with port `8000` for the API. No security group
+change and no public listener is needed.
+
 ### Pin the base image digest
 
 ```bash
