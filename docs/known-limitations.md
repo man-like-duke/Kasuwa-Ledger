@@ -210,11 +210,11 @@ credentials.
 
 ### Dependabot Terraform entries are added with the infra stacks
 Dependabot fails a version-update job with `directory_not_found` when a configured directory does
-not exist, so the `terraform` entries for `/infra/bootstrap` and `/infra/envs/prod` are
-intentionally not configured yet. They are added in the same change that creates the stacks. The
-`docker-compose` entry tracks the hardcoded `postgres:16-alpine` image in `deploy/compose.yml`;
-the API image is built from `${IMAGE_REPO}:${IMAGE_TAG}` and is not a Dependabot-managed
-dependency.
+not exist, so the `/infra/envs/prod` entry is enabled together with that stack. The
+`/infra/bootstrap` entry exists now; `infra/modules/github-oidc` has no external dependencies to
+track. The `docker-compose` entry tracks the hardcoded `postgres:16-alpine` image in
+`deploy/compose.yml`; the API image is built from `${IMAGE_REPO}:${IMAGE_TAG}` and is not a
+Dependabot-managed dependency.
 
 ### Branch protection is manual
 `docs/branch-protection.md` documents the exact UI steps. Nothing in the repository enforces
@@ -252,3 +252,66 @@ API. On a 1 GB instance the extra `pg_dump` process and gzip are noticeable for 
 the daily timer runs at 02:00 UTC to keep that away from peak use. Restores are not in-place:
 the tested path restores into a throwaway container, and the actual recovery procedure is still
 a manual runbook step.
+
+## Infrastructure
+
+### Bootstrap state is local and unbacked-up
+`infra/bootstrap` creates the state bucket, so it cannot use that bucket as its own backend.
+Its `terraform.tfstate` lives on the operator's machine, is gitignored, and has no locking or
+remote backup. Losing it while the buckets carry `prevent_destroy` makes cleanup awkward and
+detaches Terraform from real resources. Keep an encrypted copy out of band and apply bootstrap
+from one machine at a time.
+
+### `ReadOnlyAccess` is account-wide
+The `kasuwa-plan` role attaches the AWS managed `ReadOnlyAccess` policy. It can read nearly every
+resource in the account, including resources owned by other projects, not just the state bucket.
+A PR job that assumes this role therefore has broad read visibility. The alternative is a curated
+read policy covering only the services this repository plans; that would need maintenance as the
+stacks grow.
+
+### The plan role can write to the state bucket
+`kasuwa-plan` needs `s3:PutObject` and `s3:DeleteObject` for the S3-native lock file, so it can
+also write new state versions and delete objects in the state bucket. Any same-repository branch
+whose PR workflow assumes the role can therefore modify state. Protection relies on repository
+write access, branch protection, and reviewing plan output before merge; the trust subject is the
+exact `pull_request` string requested for this project.
+
+### Command status reads need `Resource: "*"`
+`ssm:GetCommandInvocation`, `ssm:ListCommandInvocations` and `ec2:DescribeInstances` have no IAM
+resource-level permissions, so the deploy policy uses `Resource: "*"`. `GetCommandInvocation`
+can read the output of commands run by any principal in the account, and command output often
+contains secrets. The only real isolation is a dedicated AWS account per project. The CI policy
+is the minimum that still lets a deploy wait for and read its own command.
+
+### `ssm:SendCommand` is effectively root on tagged instances
+`AWS-RunShellScript` executes arbitrary commands as root under the SSM agent. The
+`ssm:resourceTag/Project = kasuwa-ledger` condition limits the blast radius to instances with that
+tag, but anyone who can change EC2 tags can widen it. The deploy role is only assumable through
+the `production` GitHub environment subject, which should require reviewers.
+
+### Buckets use SSE-S3 without access logging or replication
+Both buckets use SSE-S3 (`AES256`), versioning, an ownership control that disables ACLs, a
+public-access block and a TLS-only bucket policy. They do not use SSE-KMS, S3 access logging or
+cross-region replication: the portfolio account has no log-archive bucket and no multi-region
+requirement. The backups bucket expires objects and noncurrent versions after 14 days and aborts
+incomplete multipart uploads after one day. The state bucket keeps all noncurrent versions for
+recovery, so its storage grows with the number of applies rather than being capped.
+
+### The GitHub OIDC provider is shared per account
+AWS allows one OIDC provider per URL per account. `create_oidc_provider = true` makes this stack
+the owner; `false` reuses a provider created by another project. Creating a duplicate fails
+safely with `EntityAlreadyExists`, and `prevent_destroy` stops this stack from deleting a provider
+that other projects trust. Whichever project owns it can still change its client ID list or
+thumbprints, which affects every project that uses it; this stack only pins the default audience
+`sts.amazonaws.com`.
+
+### Budget notifications are not a spending cap
+`aws_budgets_budget` sends email at 80% actual and 100% forecast of the monthly limit. Budgets do
+not stop resources or deny API calls, so a runaway instance or data transfer still incurs cost.
+The emails also go to a single address with no on-call rotation.
+
+### Checkov skips are deliberate
+`infra/.checkov.yaml` skips access logging, cross-region replication, SSE-KMS and S3 event
+notifications. Each skip has a reason in the file; no skip hides a fixable issue without a
+documented trade-off. Checkov passes the `Resource: "*"` deploy statement because these SSM/EC2
+actions are not restrictable, so they are not skipped.

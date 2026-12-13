@@ -44,6 +44,15 @@ updates:
       compose-images:
         patterns: ["*"]
 
-  # Terraform stacks are added in a later task. Dependabot fails with directory_not_found
-  # for a missing directory, so these entries are enabled together with the stacks:
-  #   /infra/bootstrap, /infra/envs/prod
+  # Dependabot fails with directory_not_found for a missing directory, so the
+  # /infra/envs/prod entry is enabled together with that stack. The bootstrap stack
+  # and the github-oidc module exist now; the module has no external dependencies.
+  - package-ecosystem: terraform
+    directory: "/infra/bootstrap"
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 3
+    groups:
+      terraform-providers:
+        patterns: ["*"]
