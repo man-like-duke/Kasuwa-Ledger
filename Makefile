@@ -3,7 +3,11 @@ UV ?= uv
 COMPOSE_FILE ?= deploy/compose.yml
 COMPOSE ?= docker compose -f $(COMPOSE_FILE)
 
-.PHONY: install lint fmt test run up down logs migrate seed migrate-local seed-local
+.PHONY: install lint fmt test run up down logs migrate seed migrate-local seed-local \
+        drill check-monitoring
+
+PROMTOOL ?= docker run --rm -v "$(CURDIR)/deploy/prometheus:/etc/prometheus:ro" \
+	--entrypoint promtool prom/prometheus:v3.17.0
 
 install:
 	$(UV) venv --python 3.12
@@ -38,6 +42,15 @@ migrate:
 
 seed:
 	$(COMPOSE) run --rm migrate python -m app.scripts.seed
+
+# Validate the Prometheus config and the four alert rules with the pinned image.
+check-monitoring:
+	$(PROMTOOL) check config /etc/prometheus/prometheus.yml
+	$(PROMTOOL) check rules /etc/prometheus/alerts.yml
+
+# Stop the API, wait for KasuwaApiDown to fire, restart it, wait for resolve.
+drill:
+	bash deploy/scripts/alert-drill.sh
 
 # ------------------------------------------------------- local venv without Docker
 
