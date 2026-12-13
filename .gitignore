@@ -17,6 +17,9 @@ Thumbs.db
 .idea/
 .vscode/
 
+# Local backup output (BACKUP_TARGET=local)
+/backups/
+
 # Terraform
 .terraform/
 *.tfstate

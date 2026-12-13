@@ -185,3 +185,31 @@ protection; a repository admin can still merge without checks until the ruleset 
 Renaming a job (for example `lint-test (ruff, pytest)`) silently removes it from the required
 checks, because GitHub matches on the displayed name. Update branch protection whenever a job
 name changes.
+
+## Backups
+
+### Dumps are plain SQL and the backup unit runs as root
+`deploy/scripts/backup.sh` produces gzip-compressed plain SQL. Local dumps are unencrypted on
+disk (gitignored) and S3 objects use SSE-S3 (`AES256`), not SSE-KMS or client-side encryption.
+The systemd unit runs as root because it drives the Docker socket, which is already
+root-equivalent on the host. The restore test publishes a throwaway PostgreSQL container on a
+random loopback port with a generated password and removes it when it exits.
+
+### The restore test compares row counts, not row contents
+`deploy/scripts/restore-test.sh` restores into a tmpfs-backed `postgres:16-alpine` container and
+compares `count(*)` for every table in the `public` schema against the live database. A dump that
+restores the expected shape but corrupts values still passes, and a live database that has already
+lost rows becomes the reference. Checksums or a known-good fixture would catch more; neither is
+implemented.
+
+### Backup retention lives outside this repository
+The script keeps only the latest local dump and never deletes S3 objects. Bucket versioning,
+lifecycle expiry and Object Lock are configured on the bucket, not here, so an unconfigured
+bucket grows without bound and has no protected history.
+
+### `pg_dump` runs against the live database
+The backup streams a consistent snapshot from the running `db` container without stopping the
+API. On a 1 GB instance the extra `pg_dump` process and gzip are noticeable for a few seconds;
+the daily timer runs at 02:00 UTC to keep that away from peak use. Restores are not in-place:
+the tested path restores into a throwaway container, and the actual recovery procedure is still
+a manual runbook step.

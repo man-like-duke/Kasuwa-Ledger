@@ -1,0 +1,21 @@
+[Unit]
+Description=Kasuwa Ledger PostgreSQL backup
+Documentation=file:///opt/kasuwa/RUNBOOK.md
+Wants=network-online.target
+After=docker.service network-online.target
+Requires=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/kasuwa
+# Provides POSTGRES_DB, POSTGRES_USER and BACKUP_BUCKET.
+EnvironmentFile=/opt/kasuwa/.env
+ExecStart=/opt/kasuwa/deploy/scripts/backup.sh
+User=root
+Group=root
+UMask=0077
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=15min
+
+# No [Install]: the timer is enabled, not the service.
