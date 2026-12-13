@@ -119,5 +119,4 @@ are fixed before the deploy job is written.
 
 - Check names include the parentheses exactly as displayed in the workflow.
 - Required checks only appear after the workflow has run once on a PR.
-- `CODEOWNERS` currently uses `@your-github-username`; replace it before enabling code-owner
-  reviews, or GitHub will warn that the owner is invalid.
+- `CODEOWNERS` assigns every path to `@man-like-duke`; update it if ownership changes.
