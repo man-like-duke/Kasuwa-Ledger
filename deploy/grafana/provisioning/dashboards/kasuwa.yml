@@ -1,0 +1,14 @@
+# Dashboard provider. The JSON files are mounted read-only and reloaded from disk.
+apiVersion: 1
+
+providers:
+  - name: kasuwa
+    orgId: 1
+    folder: Kasuwa
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    updateIntervalSeconds: 30
+    options:
+      path: /etc/grafana/dashboards
+      foldersFromFilesStructure: false
