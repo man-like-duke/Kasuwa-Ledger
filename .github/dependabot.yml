@@ -31,7 +31,10 @@ updates:
       app-base-image:
         patterns: ["*"]
 
-  - package-ecosystem: docker
+  # Docker Compose is a separate ecosystem from `docker` (which only reads Dockerfiles).
+  # The docker-compose file fetcher matches deploy/compose.yml and tracks the hardcoded
+  # postgres image; the API image uses ${IMAGE_REPO}:${IMAGE_TAG} and is skipped.
+  - package-ecosystem: docker-compose
     directory: "/deploy"
     schedule:
       interval: weekly
@@ -41,18 +44,6 @@ updates:
       compose-images:
         patterns: ["*"]
 
-  # These directories are created by the Terraform tasks; Dependabot starts
-  # producing updates as soon as the stacks exist.
-  - package-ecosystem: terraform
-    directory: "/infra/bootstrap"
-    schedule:
-      interval: weekly
-      day: monday
-    open-pull-requests-limit: 5
-
-  - package-ecosystem: terraform
-    directory: "/infra/envs/prod"
-    schedule:
-      interval: weekly
-      day: monday
-    open-pull-requests-limit: 5
+  # Terraform stacks are added in a later task. Dependabot fails with directory_not_found
+  # for a missing directory, so these entries are enabled together with the stacks:
+  #   /infra/bootstrap, /infra/envs/prod

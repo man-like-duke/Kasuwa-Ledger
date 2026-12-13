@@ -169,9 +169,13 @@ The workflow default is `contents: read`. Only `publish` adds `packages: write` 
 `id-token: write` for provenance). PR workflows run with read-only tokens and no registry
 credentials.
 
-### Dependabot points at Terraform directories that do not exist yet
-The `terraform` entries for `/infra/bootstrap` and `/infra/envs/prod` start producing updates only
-after those stacks are added; until then Dependabot reports nothing for them.
+### Dependabot Terraform entries are added with the infra stacks
+Dependabot fails a version-update job with `directory_not_found` when a configured directory does
+not exist, so the `terraform` entries for `/infra/bootstrap` and `/infra/envs/prod` are
+intentionally not configured yet. They are added in the same change that creates the stacks. The
+`docker-compose` entry tracks the hardcoded `postgres:16-alpine` image in `deploy/compose.yml`;
+the API image is built from `${IMAGE_REPO}:${IMAGE_TAG}` and is not a Dependabot-managed
+dependency.
 
 ### Branch protection is manual
 `docs/branch-protection.md` documents the exact UI steps. Nothing in the repository enforces
