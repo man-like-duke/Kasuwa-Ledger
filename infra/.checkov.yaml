@@ -1,0 +1,31 @@
+# Checkov configuration for the infrastructure stacks.
+#
+# Run from the repository root:
+#   checkov -d infra --config-file infra/.checkov.yaml
+#
+# Every skip below is a deliberate trade-off recorded in docs/known-limitations.md.
+# Do not add a skip without a one-line reason; CI should be able to explain itself.
+
+framework:
+  - terraform
+
+compact: true
+quiet: true
+
+skip-check:
+  # No log destination bucket is created. Access logging would add a second bucket and
+  # a second lifecycle policy for a portfolio account; CloudTrail data events are the
+  # intended audit path instead.
+  - CKV_AWS_18
+
+  # Single-region design. Cross-region replication doubles storage and adds a second
+  # bucket to secure for no availability requirement in this project.
+  - CKV_AWS_144
+
+  # SSE-S3 (AES256) is an explicit requirement. SSE-KMS would add key policy
+  # management and per-request cost; the buckets hold no regulated data.
+  - CKV_AWS_145
+
+  # No S3 event notifications are used. Nothing consumes object-created events;
+  # backups are pulled by the restore test on demand.
+  - CKV2_AWS_62

@@ -25,6 +25,8 @@ app/
   schemas.py      Pydantic request/response models
   errors.py       Domain exceptions mapped to HTTP status codes
 tests/            pytest suite (SQLite in-memory)
+deploy/           compose stack, monitoring config, backup scripts and systemd units
+infra/            Terraform: local-state bootstrap stack and reusable modules
 docs/             Architecture notes and known limitations
 ```
 
