@@ -29,7 +29,9 @@ run:
 # ---------------------------------------------------------------- container stack
 
 up:
-	$(COMPOSE) up -d --build
+	# api and migrate share one image tag; building both in parallel races on the export.
+	$(COMPOSE) build api
+	$(COMPOSE) up -d
 
 down:
 	$(COMPOSE) down
