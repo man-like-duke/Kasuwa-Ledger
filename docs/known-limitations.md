@@ -101,14 +101,15 @@ mutable tag can silently change the runtime.
 
 ### Security updates are applied to the base image at build time
 The official `python:3.12-slim` image is rebuilt irregularly. On 2026-12-11 the current base
-(cut 2026-11-24) still carried fixable HIGH CVEs in glibc, OpenSSL and zstd, which the Trivy
-gate correctly rejected. The runtime stage therefore runs a targeted
-`apt-get install --only-upgrade` for those packages. The versions are intentionally unpinned
-(`# hadolint ignore=DL3008`): the security candidate *is* the fix, and pinning a Debian point
-release breaks the build the moment Debian supersedes it. This adds a small layer, needs
-network access at build time, and does not by itself make the image reproducible — digest-pinning
-the base (and, if strict reproducibility is wanted, pinning these versions too) is required.
-Remove the layer once the upstream image ships the fixes.
+(cut 2026-11-24) still carried fixable HIGH CVEs in glibc, OpenSSL and zstd, and on
+2026-12-18 it carried a fixable HIGH CVE in shadow (`passwd`/`login.defs`), which the Trivy
+gate correctly rejected. The runtime stage therefore runs `apt-get upgrade -y` to move every
+installed package to its current security candidate. Versions are intentionally unpinned:
+the security candidate *is* the fix, and pinning a Debian point release breaks the build the
+moment Debian supersedes it. This adds a small layer, needs network access at build time,
+and does not by itself make the image reproducible — digest-pinning the base (and, if strict
+reproducibility is wanted, pinning upgraded packages too) is required. Remove the layer once
+the upstream image ships current security updates.
 
 ### The API container is hardened, the database container is not
 The API runs read-only (`read_only: true`), with `cap_drop: ALL`, `no-new-privileges` and a

@@ -32,18 +32,13 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 # Debian ships security updates between base-image rebuilds. A stale python:3.12-slim
-# carried fixable HIGH CVEs (glibc, OpenSSL, zstd) that the Trivy gate correctly rejected.
-# Upgrade only the affected packages to their current security candidate. Deliberately
-# unpinned: the candidate *is* the fix, and pinning a point release breaks the build the
-# moment Debian supersedes it. DL3008 is scoped to this single instruction.
-# hadolint ignore=DL3008
+# carried fixable HIGH CVEs (glibc, OpenSSL, zstd, and shadow's passwd/login.defs)
+# that the Trivy gate correctly rejected. Upgrade every installed package to its
+# current security candidate rather than a hand-maintained list that goes stale as
+# new advisories land. Deliberately unpinned: the candidate *is* the fix, and pinning
+# a point release breaks the build the moment Debian supersedes it.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends --only-upgrade \
-        libc-bin \
-        libssl3t64 \
-        libzstd1 \
-        openssl \
-        openssl-provider-legacy \
+    && apt-get upgrade -y \
     && rm -rf /var/lib/apt/lists/*
 
 RUN groupadd --system --gid 10001 kasuwa \
