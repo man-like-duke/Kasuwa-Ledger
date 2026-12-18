@@ -90,12 +90,12 @@ docker pull ghcr.io/<owner>/<repo>:sha-<full-sha>
 Only make the package public if the image contains no secrets. It is built from this repository
 and `deploy/.env` is excluded by `app/Dockerfile.dockerignore`, so no credentials are baked in.
 
-## Add repository variables (later, when the deploy workflow lands)
+## Add repository variables
 
 `ci.yml` needs **no** repository variables: it uses the automatic `GITHUB_TOKEN` and
-`github.*` context. The variables below are read by the deployment workflow and the host compose
-stack that are added in later tasks. Adding them now is harmless; they are listed so the names
-are fixed before the deploy job is written.
+`github.*` context. The deploy and backup-verification workflows read the variables below;
+the host compose stack gets its runtime values from SSM Parameter Store, not GitHub variables.
+Add all four as repository variables before enabling deploys.
 
 1. Open the repository → **Settings** → **Secrets and variables** → **Actions**.
 2. Select the **Variables** tab (not **Secrets**).
@@ -103,11 +103,13 @@ are fixed before the deploy job is written.
 
    | Variable | Example value | Consumed by |
    |---|---|---|
-   | `AWS_REGION` | `eu-west-1` | deploy job (OIDC `aws-actions/configure-aws-credentials`) |
-   | `AWS_ROLE_ARN` | `arn:aws:iam::123456789012:role/kasuwa-deploy` | deploy job; the ARN is an identifier, not a credential |
-   | `IMAGE_REPO` | `ghcr.io/<owner>/<repo>` | `deploy/compose.yml` on the instance |
-   | `DEPLOY_TARGET` | `i-0123456789abcdef0` or an SSM tag such as `Name=kasuwa-prod` | SSM `send-command` target |
-   | `APP_HEALTHCHECK_URL` | `https://kasuwa.example.com/health` | post-deploy smoke test |
+   | `DEPLOY_ENABLED` | `true` or `false` | gate for both workflows; set `false` while production is destroyed |
+   | `AWS_DEPLOY_ROLE_ARN` | `arn:aws:iam::123456789012:role/kasuwa-deploy` | OIDC role assumed by both workflows; the ARN is an identifier, not a credential |
+   | `AWS_REGION` | `eu-west-1` | region for OIDC, EC2 discovery and SSM calls |
+   | `DOMAIN` | `kasuwa-ledger.duckdns.org` | runner smoke test URL (`https://$DOMAIN`) |
+
+   Also create the GitHub `production` environment with required reviewers; the
+   `kasuwa-deploy` role trusts only the `environment:production` OIDC subject.
 
 4. Do **not** create `GITHUB_TOKEN`; it is injected automatically.
 5. `GITLEAKS_LICENSE` is a **secret**, not a variable, and only required when this repository

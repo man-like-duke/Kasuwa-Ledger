@@ -1,0 +1,178 @@
+name: Backup verify
+
+# Manual only: production is destroyed between sessions, so a schedule would fail
+# most of the time. Run this while the production stack exists.
+on:
+  workflow_dispatch:
+
+# Least privilege. The job opts into id-token: write for AWS OIDC.
+permissions:
+  contents: read
+
+concurrency:
+  group: backup-verify
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: backup verify (restore test)
+    # Skipped while production is intentionally absent/destroyed.
+    if: vars.DEPLOY_ENABLED == 'true'
+    environment: production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      # Host script timeout plus a 60s grace for the agent to report a terminal status.
+      SSM_EXECUTION_TIMEOUT_SECONDS: "600"
+      SSM_POLL_TIMEOUT_SECONDS: "660"
+    steps:
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Locate production instance
+        id: instance
+        shell: bash
+        env:
+          AWS_REGION: ${{ vars.AWS_REGION }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$AWS_REGION" =~ ^[a-z0-9-]+$ ]]; then
+            echo "::error::repository variable AWS_REGION is missing or invalid"
+            exit 1
+          fi
+
+          instances_text="$(aws ec2 describe-instances \
+            --region "$AWS_REGION" \
+            --filters \
+              Name=tag:Project,Values=kasuwa-ledger \
+              Name=instance-state-name,Values=running \
+            --query 'Reservations[].Instances[].InstanceId' \
+            --output text)"
+          mapfile -t instance_ids < <(
+            printf '%s\n' "$instances_text" | tr -s '[:space:]' '\n' | sed '/^$/d'
+          )
+
+          if (( ${#instance_ids[@]} == 0 )); then
+            echo "::error::no running EC2 instance tagged Project=kasuwa-ledger found (is production destroyed, or is DEPLOY_ENABLED still true?)"
+            exit 1
+          fi
+          if (( ${#instance_ids[@]} > 1 )); then
+            printf '::error::expected exactly one running instance tagged Project=kasuwa-ledger, found %d: %s\n' \
+              "${#instance_ids[@]}" "${instance_ids[*]}"
+            exit 1
+          fi
+
+          instance_id="${instance_ids[0]}"
+          if [[ ! "$instance_id" =~ ^i-[0-9a-f]+$ ]]; then
+            echo "::error::unexpected EC2 instance id: $instance_id"
+            exit 1
+          fi
+          echo "instance_id=$instance_id" >> "$GITHUB_OUTPUT"
+          echo "Found production instance $instance_id"
+
+      - name: Run restore verification over SSM
+        id: verify
+        shell: bash
+        env:
+          AWS_REGION: ${{ vars.AWS_REGION }}
+          INSTANCE_ID: ${{ steps.instance.outputs.instance_id }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$INSTANCE_ID" =~ ^i-[0-9a-f]+$ ]]; then
+            echo "::error::refusing to use invalid instance id"
+            exit 1
+          fi
+          if [[ ! "$AWS_REGION" =~ ^[a-z0-9-]+$ ]]; then
+            echo "::error::repository variable AWS_REGION is missing or invalid"
+            exit 1
+          fi
+
+          remote_command="$(cat <<'EOF'
+          set -euo pipefail
+          cd /opt/kasuwa/repo
+          ENV_FILE=/opt/kasuwa/.env KASUWA_ENV_FILE=/opt/kasuwa/.env \
+            bash deploy/scripts/restore-test.sh
+          EOF
+          )"
+          parameters_json="$(jq -cn \
+            --arg command "$remote_command" \
+            --arg timeout "$SSM_EXECUTION_TIMEOUT_SECONDS" \
+            '{commands: [$command], executionTimeout: [$timeout]}')"
+
+          command_id="$(aws ssm send-command \
+            --region "$AWS_REGION" \
+            --instance-ids "$INSTANCE_ID" \
+            --document-name "AWS-RunShellScript" \
+            --comment "Backup restore verification" \
+            --timeout-seconds 120 \
+            --parameters "$parameters_json" \
+            --query 'Command.CommandId' \
+            --output text)"
+          if [[ -z "$command_id" || "$command_id" == "None" ]]; then
+            echo "::error::aws ssm send-command did not return a command id"
+            exit 1
+          fi
+          echo "Sent restore verification command $command_id to $INSTANCE_ID"
+
+          err_file="$(mktemp)"
+          trap 'rm -f "$err_file"' EXIT
+          deadline=$((SECONDS + SSM_POLL_TIMEOUT_SECONDS))
+          status=""
+          invocation_json=""
+          last_error=""
+          while (( SECONDS < deadline )); do
+            if invocation_json="$(aws ssm get-command-invocation \
+              --region "$AWS_REGION" \
+              --command-id "$command_id" \
+              --instance-id "$INSTANCE_ID" \
+              --output json 2>"$err_file")"; then
+              status="$(jq -r '.Status // empty' <<<"$invocation_json")"
+              case "$status" in
+                Pending | InProgress | Delayed | Cancelling)
+                  ;;
+                Success | Failed | Cancelled | TimedOut)
+                  break
+                  ;;
+                *)
+                  echo "::error::unexpected SSM invocation status for $command_id: '${status}'"
+                  exit 1
+                  ;;
+              esac
+            else
+              last_error="$(tr '\n' ' ' <"$err_file" | cut -c1-300)"
+              if [[ "$last_error" != *InvocationDoesNotExist* ]]; then
+                echo "::warning::get-command-invocation failed, retrying: $last_error"
+              fi
+            fi
+            sleep 5
+          done
+
+          case "$status" in
+            Success | Failed | Cancelled | TimedOut)
+              ;;
+            *)
+              echo "::error::timed out after ${SSM_POLL_TIMEOUT_SECONDS}s waiting for SSM command $command_id on $INSTANCE_ID (last status: ${status:-unknown})"
+              if [[ -n "$last_error" ]]; then
+                echo "::error::last get-command-invocation error: $last_error"
+              fi
+              exit 1
+              ;;
+          esac
+
+          echo "----- SSM stdout -----"
+          jq -r '.StandardOutputContent // ""' <<<"$invocation_json"
+          echo "----- SSM stderr -----" >&2
+          jq -r '.StandardErrorContent // ""' <<<"$invocation_json" >&2
+
+          if [[ "$status" != "Success" ]]; then
+            echo "::error::restore verification command $command_id finished with status $status; row counts did not match or restore failed"
+            exit 1
+          fi
+          echo "Restore verification command $command_id succeeded"

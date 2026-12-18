@@ -1,0 +1,398 @@
+name: Deploy
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Image tag to redeploy (sha-<40 lowercase hex>), matching ^sha-[0-9a-f]{40}$"
+        required: true
+        type: string
+
+# Least privilege. The deploy job opts into id-token: write for AWS OIDC.
+permissions:
+  contents: read
+
+# Never overlap production deploys or cancel one that is already rolling out.
+concurrency:
+  group: cd-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: deploy (production)
+    # CI pushes to main only, plus manual redeploys of a specific tag. Pull-request
+    # runs, failed CI runs and disabled deploys are skipped rather than queued.
+    # The production environment adds reviewers and scopes the OIDC role subject.
+    if: >-
+      vars.DEPLOY_ENABLED == 'true' && (
+        (github.event_name == 'workflow_run' &&
+         github.event.workflow_run.event == 'push' &&
+         github.event.workflow_run.conclusion == 'success' &&
+         github.event.workflow_run.head_branch == 'main') ||
+        github.event_name == 'workflow_dispatch'
+      )
+    environment: production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      DOMAIN: ${{ vars.DOMAIN }}
+      # Host script timeout plus a 60s grace for the agent to report a terminal status.
+      SSM_EXECUTION_TIMEOUT_SECONDS: "600"
+      SSM_POLL_TIMEOUT_SECONDS: "660"
+    steps:
+      - name: Resolve release commit
+        id: release
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          WORKFLOW_RUN_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          DISPATCH_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == "workflow_run" ]]; then
+            sha="$WORKFLOW_RUN_HEAD_SHA"
+            tag="sha-${sha}"
+          elif [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            tag="$DISPATCH_TAG"
+            if [[ ! "$tag" =~ ^sha-[0-9a-f]{40}$ ]]; then
+              echo "::error::dispatch input tag must match ^sha-[0-9a-f]{40}$"
+              exit 1
+            fi
+            sha="${tag#sha-}"
+          else
+            echo "::error::unsupported event: $EVENT_NAME"
+            exit 1
+          fi
+
+          if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::release SHA must match ^[0-9a-f]{40}$"
+            exit 1
+          fi
+          if [[ "$tag" != "sha-${sha}" ]]; then
+            echo "::error::release tag does not match release SHA"
+            exit 1
+          fi
+
+          {
+            echo "sha=$sha"
+            echo "tag=$tag"
+          } >> "$GITHUB_OUTPUT"
+          echo "Resolved release $tag ($sha)"
+
+      - name: Checkout release commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.release.outputs.sha }}
+          persist-credentials: false
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Locate production instance
+        id: instance
+        shell: bash
+        env:
+          AWS_REGION: ${{ vars.AWS_REGION }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$AWS_REGION" =~ ^[a-z0-9-]+$ ]]; then
+            echo "::error::repository variable AWS_REGION is missing or invalid"
+            exit 1
+          fi
+
+          instances_text="$(aws ec2 describe-instances \
+            --region "$AWS_REGION" \
+            --filters \
+              Name=tag:Project,Values=kasuwa-ledger \
+              Name=instance-state-name,Values=running \
+            --query 'Reservations[].Instances[].InstanceId' \
+            --output text)"
+          mapfile -t instance_ids < <(
+            printf '%s\n' "$instances_text" | tr -s '[:space:]' '\n' | sed '/^$/d'
+          )
+
+          if (( ${#instance_ids[@]} == 0 )); then
+            echo "::error::no running EC2 instance tagged Project=kasuwa-ledger found (is production destroyed, or is DEPLOY_ENABLED still true?)"
+            exit 1
+          fi
+          if (( ${#instance_ids[@]} > 1 )); then
+            printf '::error::expected exactly one running instance tagged Project=kasuwa-ledger, found %d: %s\n' \
+              "${#instance_ids[@]}" "${instance_ids[*]}"
+            exit 1
+          fi
+
+          instance_id="${instance_ids[0]}"
+          if [[ ! "$instance_id" =~ ^i-[0-9a-f]+$ ]]; then
+            echo "::error::unexpected EC2 instance id: $instance_id"
+            exit 1
+          fi
+          echo "instance_id=$instance_id" >> "$GITHUB_OUTPUT"
+          echo "Found production instance $instance_id"
+
+      - name: Deploy over SSM
+        id: deploy
+        shell: bash
+        env:
+          AWS_REGION: ${{ vars.AWS_REGION }}
+          INSTANCE_ID: ${{ steps.instance.outputs.instance_id }}
+          RELEASE_SHA: ${{ steps.release.outputs.sha }}
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::refusing to use invalid release SHA"
+            exit 1
+          fi
+          if [[ "$RELEASE_TAG" != "sha-${RELEASE_SHA}" ]]; then
+            echo "::error::release tag does not match release SHA"
+            exit 1
+          fi
+          if [[ ! "$REPOSITORY" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
+            echo "::error::unexpected repository name: $REPOSITORY"
+            exit 1
+          fi
+          if [[ ! "$INSTANCE_ID" =~ ^i-[0-9a-f]+$ ]]; then
+            echo "::error::refusing to use invalid instance id"
+            exit 1
+          fi
+          if [[ ! "$AWS_REGION" =~ ^[a-z0-9-]+$ ]]; then
+            echo "::error::repository variable AWS_REGION is missing or invalid"
+            exit 1
+          fi
+
+          remote_command="$(cat <<EOF
+          set -euo pipefail
+          REPO_DIR=/opt/kasuwa/repo
+          if [[ ! -d "\$REPO_DIR/.git" ]]; then
+            rm -rf "\$REPO_DIR"
+            mkdir -p /opt/kasuwa
+            git clone https://github.com/${REPOSITORY} "\$REPO_DIR"
+          fi
+          cd "\$REPO_DIR"
+          git fetch --depth 1 origin '${RELEASE_SHA}'
+          git checkout --detach '${RELEASE_SHA}'
+          bash deploy/scripts/deploy.sh '${RELEASE_TAG}'
+          EOF
+          )"
+
+          parameters_json="$(jq -cn \
+            --arg command "$remote_command" \
+            --arg timeout "$SSM_EXECUTION_TIMEOUT_SECONDS" \
+            '{commands: [$command], executionTimeout: [$timeout]}')"
+
+          command_id="$(aws ssm send-command \
+            --region "$AWS_REGION" \
+            --instance-ids "$INSTANCE_ID" \
+            --document-name "AWS-RunShellScript" \
+            --comment "Deploy ${RELEASE_TAG}" \
+            --timeout-seconds 120 \
+            --parameters "$parameters_json" \
+            --query 'Command.CommandId' \
+            --output text)"
+          if [[ -z "$command_id" || "$command_id" == "None" ]]; then
+            echo "::error::aws ssm send-command did not return a command id"
+            exit 1
+          fi
+          echo "Sent deploy command $command_id to $INSTANCE_ID for $RELEASE_TAG"
+
+          err_file="$(mktemp)"
+          trap 'rm -f "$err_file"' EXIT
+          deadline=$((SECONDS + SSM_POLL_TIMEOUT_SECONDS))
+          status=""
+          invocation_json=""
+          last_error=""
+          while (( SECONDS < deadline )); do
+            if invocation_json="$(aws ssm get-command-invocation \
+              --region "$AWS_REGION" \
+              --command-id "$command_id" \
+              --instance-id "$INSTANCE_ID" \
+              --output json 2>"$err_file")"; then
+              status="$(jq -r '.Status // empty' <<<"$invocation_json")"
+              case "$status" in
+                Pending | InProgress | Delayed | Cancelling)
+                  ;;
+                Success | Failed | Cancelled | TimedOut)
+                  break
+                  ;;
+                *)
+                  echo "::error::unexpected SSM invocation status for $command_id: '${status}'"
+                  exit 1
+                  ;;
+              esac
+            else
+              last_error="$(tr '\n' ' ' <"$err_file" | cut -c1-300)"
+              if [[ "$last_error" != *InvocationDoesNotExist* ]]; then
+                echo "::warning::get-command-invocation failed, retrying: $last_error"
+              fi
+            fi
+            sleep 5
+          done
+
+          case "$status" in
+            Success | Failed | Cancelled | TimedOut)
+              ;;
+            *)
+              echo "::error::timed out after ${SSM_POLL_TIMEOUT_SECONDS}s waiting for SSM command $command_id on $INSTANCE_ID (last status: ${status:-unknown})"
+              if [[ -n "$last_error" ]]; then
+                echo "::error::last get-command-invocation error: $last_error"
+              fi
+              exit 1
+              ;;
+          esac
+
+          echo "----- SSM stdout -----"
+          jq -r '.StandardOutputContent // ""' <<<"$invocation_json"
+          echo "----- SSM stderr -----" >&2
+          jq -r '.StandardErrorContent // ""' <<<"$invocation_json" >&2
+
+          if [[ "$status" != "Success" ]]; then
+            echo "::error::SSM deploy command $command_id finished with status $status"
+            exit 1
+          fi
+          echo "SSM deploy command $command_id succeeded"
+
+      - name: Smoke test deployed service
+        id: smoke
+        shell: bash
+        env:
+          DOMAIN: ${{ vars.DOMAIN }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$DOMAIN" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]]; then
+            echo "::error::repository variable DOMAIN is missing or not a bare hostname"
+            exit 1
+          fi
+          bash deploy/scripts/smoke-test.sh "https://${DOMAIN}"
+
+      - name: Roll back over SSM
+        id: rollback
+        if: failure() && (steps.deploy.outcome == 'failure' || steps.smoke.outcome == 'failure')
+        shell: bash
+        env:
+          AWS_REGION: ${{ vars.AWS_REGION }}
+          INSTANCE_ID: ${{ steps.instance.outputs.instance_id }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$INSTANCE_ID" =~ ^i-[0-9a-f]+$ ]]; then
+            echo "::error::refusing to use invalid instance id"
+            exit 1
+          fi
+          if [[ ! "$AWS_REGION" =~ ^[a-z0-9-]+$ ]]; then
+            echo "::error::repository variable AWS_REGION is missing or invalid"
+            exit 1
+          fi
+
+          remote_command="$(cat <<'EOF'
+          set -euo pipefail
+          cd /opt/kasuwa/repo
+          bash deploy/scripts/rollback.sh
+          EOF
+          )"
+          parameters_json="$(jq -cn \
+            --arg command "$remote_command" \
+            --arg timeout "$SSM_EXECUTION_TIMEOUT_SECONDS" \
+            '{commands: [$command], executionTimeout: [$timeout]}')"
+
+          command_id="$(aws ssm send-command \
+            --region "$AWS_REGION" \
+            --instance-ids "$INSTANCE_ID" \
+            --document-name "AWS-RunShellScript" \
+            --comment "Rollback after failed deploy" \
+            --timeout-seconds 120 \
+            --parameters "$parameters_json" \
+            --query 'Command.CommandId' \
+            --output text)"
+          if [[ -z "$command_id" || "$command_id" == "None" ]]; then
+            echo "::error::aws ssm send-command did not return a rollback command id"
+            exit 1
+          fi
+          echo "Sent rollback command $command_id to $INSTANCE_ID"
+
+          err_file="$(mktemp)"
+          trap 'rm -f "$err_file"' EXIT
+          deadline=$((SECONDS + SSM_POLL_TIMEOUT_SECONDS))
+          status=""
+          invocation_json=""
+          last_error=""
+          while (( SECONDS < deadline )); do
+            if invocation_json="$(aws ssm get-command-invocation \
+              --region "$AWS_REGION" \
+              --command-id "$command_id" \
+              --instance-id "$INSTANCE_ID" \
+              --output json 2>"$err_file")"; then
+              status="$(jq -r '.Status // empty' <<<"$invocation_json")"
+              case "$status" in
+                Pending | InProgress | Delayed | Cancelling)
+                  ;;
+                Success | Failed | Cancelled | TimedOut)
+                  break
+                  ;;
+                *)
+                  echo "::error::unexpected SSM invocation status for $command_id: '${status}'"
+                  exit 1
+                  ;;
+              esac
+            else
+              last_error="$(tr '\n' ' ' <"$err_file" | cut -c1-300)"
+              if [[ "$last_error" != *InvocationDoesNotExist* ]]; then
+                echo "::warning::get-command-invocation failed, retrying: $last_error"
+              fi
+            fi
+            sleep 5
+          done
+
+          case "$status" in
+            Success | Failed | Cancelled | TimedOut)
+              ;;
+            *)
+              echo "::error::timed out after ${SSM_POLL_TIMEOUT_SECONDS}s waiting for rollback command $command_id on $INSTANCE_ID (last status: ${status:-unknown})"
+              if [[ -n "$last_error" ]]; then
+                echo "::error::last get-command-invocation error: $last_error"
+              fi
+              exit 1
+              ;;
+          esac
+
+          echo "----- SSM stdout -----"
+          jq -r '.StandardOutputContent // ""' <<<"$invocation_json"
+          echo "----- SSM stderr -----" >&2
+          jq -r '.StandardErrorContent // ""' <<<"$invocation_json" >&2
+
+          if [[ "$status" != "Success" ]]; then
+            echo "::error::SSM rollback command $command_id finished with status $status"
+            exit 1
+          fi
+          echo "SSM rollback command $command_id succeeded"
+
+      - name: Smoke test rolled-back service
+        id: post_rollback_smoke
+        if: failure() && (steps.deploy.outcome == 'failure' || steps.smoke.outcome == 'failure')
+        shell: bash
+        env:
+          DOMAIN: ${{ vars.DOMAIN }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$DOMAIN" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]]; then
+            echo "::error::repository variable DOMAIN is missing or not a bare hostname"
+            exit 1
+          fi
+          bash deploy/scripts/smoke-test.sh "https://${DOMAIN}"
+
+      - name: Keep workflow failed after rollback
+        if: always() && (steps.deploy.outcome == 'failure' || steps.smoke.outcome == 'failure')
+        shell: bash
+        run: |
+          echo "::error::deploy or initial smoke test failed; rollback path ran and the workflow remains failed"
+          exit 1

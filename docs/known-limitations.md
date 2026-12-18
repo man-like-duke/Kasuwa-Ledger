@@ -169,7 +169,7 @@ does not verify the contents or restorability of a backup.
 ## CI and supply chain
 
 ### Actions are pinned by commit SHA, not tag
-Every `uses:` in `.github/workflows/ci.yml` is pinned to a full commit SHA resolved with
+Every `uses:` in `.github/workflows/*.yml` is pinned to a full commit SHA resolved with
 `git ls-remote`, with the human-readable tag in a trailing comment. Dependabot keeps the pins
 current. A mutable tag can be moved by an upstream compromise; a SHA cannot.
 
@@ -356,6 +356,15 @@ public IP, rather than applying a change in place. A failed first boot is visibl
 `/var/log/cloud-init-output.log` through SSM, but there is no SSH fallback if the agent is
 unavailable. First boot also needs outbound internet for the Docker key/repository and the
 AWS CLI installer; failures stop cloud-init loudly.
+
+### Production is destroyed between sessions and workflows are gated
+The production stack is applied for a demo/review session and destroys the instance, root
+volume, database, `.env`, certificates and previous tag afterwards; only the bootstrap buckets,
+budget, OIDC roles and hand-created `/kasuwa/*` parameters persist. `deploy.yml` and
+`backup-verify.yml` are therefore gated on the `DEPLOY_ENABLED` repository variable, and backup
+verification is manual-only with no schedule. A fresh host needs a manual `workflow_dispatch`
+deploy after CI has already completed, and HTTPS requires `setup-https.sh` in an SSM session
+before the runner's HTTPS smoke test can pass. See `docs/decisions/0004-ephemeral-prod.md`.
 
 ### Docker and AWS CLI v2 sit outside Ubuntu's normal update path
 Docker comes from Docker's official apt repository with its own signing key and source list;
