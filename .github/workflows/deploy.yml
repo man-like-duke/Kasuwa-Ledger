@@ -268,6 +268,7 @@ jobs:
         shell: bash
         env:
           DOMAIN: ${{ vars.DOMAIN }}
+          CURL_INSECURE: ${{ vars.CURL_INSECURE }}
         run: |
           set -euo pipefail
           if [[ ! "$DOMAIN" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]]; then
@@ -382,6 +383,7 @@ jobs:
         shell: bash
         env:
           DOMAIN: ${{ vars.DOMAIN }}
+          CURL_INSECURE: ${{ vars.CURL_INSECURE }}
         run: |
           set -euo pipefail
           if [[ ! "$DOMAIN" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]]; then

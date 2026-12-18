@@ -108,6 +108,7 @@ GitHub variables. Add the required variables before enabling those workflows.
    | `AWS_PLAN_ROLE_ARN` | `arn:aws:iam::123456789012:role/kasuwa-plan` | OIDC role assumed by `infra.yml` for pull-request plans; plan is skipped until this is set |
    | `AWS_REGION` | `us-east-1` | region for OIDC, EC2 discovery, SSM calls and the Terraform plan (defaults to `us-east-1` for `infra.yml`) |
    | `DOMAIN` | `kasuwa-ledger.duckdns.org` | runner smoke test URL (`https://$DOMAIN`) and the production Terraform `domain_name` |
+   | `CURL_INSECURE` | `true` or `false` | passed to `smoke-test.sh` so a staging certificate is accepted; set `false` once production TLS is trusted |
    | `TF_STATE_BUCKET_NAME` | `kasuwa-ledger-tfstate-123456789012` | optional: overrides the default Terraform state bucket name derived from the account ID |
    | `TF_BACKUPS_BUCKET_NAME` | `kasuwa-ledger-backups-123456789012` | optional: overrides the default backups bucket name derived from the account ID |
 

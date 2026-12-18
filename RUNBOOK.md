@@ -12,8 +12,8 @@ Actions UI.
 ## 1. Deploy
 
 Prerequisites: production stack applied (`infra/envs/prod`), repository variables set
-(`DEPLOY_ENABLED=true`, `AWS_DEPLOY_ROLE_ARN`, `AWS_REGION`, `DOMAIN`), and a `production` GitHub
-environment with required reviewers.
+(`DEPLOY_ENABLED=true`, `AWS_DEPLOY_ROLE_ARN`, `AWS_REGION`, `DOMAIN`, `CURL_INSECURE`), and a
+`production` GitHub environment with required reviewers.
 
 Normal deploys are triggered by a push to `main` (CI publishes `sha-<commit>` to GHCR, then the
 `Deploy` workflow runs). After recreating an ephemeral host, deploy manually:
