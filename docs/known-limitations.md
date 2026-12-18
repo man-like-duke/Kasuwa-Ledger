@@ -365,13 +365,17 @@ pinned version or checksum to `/usr/local/bin/aws`, so unattended-upgrades does 
 Both need periodic manual review; enabling unattended-upgrades covers OS packages only and
 automatic reboot is not configured, so kernel updates still require a maintenance reboot.
 
-### Nginx and certbot are installed but not configured by cloud-init
+### Nginx and certbot are configured by the deploy scripts, not cloud-init
 Nginx is stopped, disabled and its default site is removed after package installation;
 certbot and `python3-certbot-nginx` are installed without any certificate or vhost request.
-Until the first deploy configures nginx and obtains a certificate, ports 80 and 443 serve
-nothing. `deploy/scripts/wait-for-dns.sh` is not present in this repository, so its behavior
-is installed inline as `/usr/local/bin/kasuwa-wait-for-dns`; cloud-init does not run it. The
-first deploy must call that helper before requesting certificates or DuckDNS may still resolve
+The first deploy (`deploy/scripts/deploy.sh`) renders `deploy/nginx/kasuwa-http.conf.template`
+with `envsubst` for `$DOMAIN`, installs the rate-limit zone from
+`deploy/nginx/kasuwa-limits.conf`, enables nginx and proxies HTTP to `127.0.0.1:8000`; port
+443 serves nothing until the operator runs `deploy/scripts/setup-https.sh` once in an SSM
+session. Cloud-init installs an inline `/usr/local/bin/kasuwa-wait-for-dns` helper and the
+repository also provides `deploy/scripts/wait-for-dns.sh` (used by `setup-https.sh`); both read
+the instance public IPv4 via IMDSv2 and poll `getent ahostsv4`. Cloud-init does not run either
+helper, so HTTPS setup calls it before requesting a certificate or DuckDNS may still resolve
 elsewhere.
 
 ### DuckDNS updates use a timer and the instance role
@@ -404,3 +408,26 @@ the file and a matching trade-off above; `CKV2_AWS_5` is a Checkov false positiv
 the security group being passed through module outputs into the compute module rather than
 referenced in the same file. Checkov passes the `Resource: "*"` deploy statement because
 these SSM/EC2 actions are not restrictable, so they are not skipped.
+
+## Deployment
+
+### Let's Encrypt duplicate-certificate limit makes staging the default
+Let's Encrypt production limits issuance to 5 duplicate certificates per week for the same
+exact set of hostnames. Re-running a certificate request during development, debugging an
+SSM session or repeating a failed recording can exhaust that quota and block production TLS
+for days. `deploy/scripts/setup-https.sh` therefore defaults `CERTBOT_STAGING=true`, which
+adds `--staging` and uses the staging CA with much higher limits; clients must pass
+`CURL_INSECURE=true` to `smoke-test.sh` for a staging certificate. Only the operator's final
+recording run sets `CERTBOT_STAGING=false`. The script is idempotent: if a production
+certificate already exists it skips issuance instead of burning duplicate-certificate quota,
+keeps a production certificate when rerun with the staging default, and only replaces an
+existing staging certificate with a production one when explicitly run with
+`CERTBOT_STAGING=false`. Renewal is checked with `certbot renew --dry-run`.
+
+### Rollback is only safe when migrations are backward compatible
+`deploy/scripts/rollback.sh` checks out the previous commit and redeploys the previous image
+tag; it does not restore a database backup or run a down migration. Alembic migrations run
+forward in `deploy/compose.yml` before the API starts, so a rollback is only safe when the new
+release's migrations are backward compatible with the old application code (for example,
+additive columns or tables that the old code ignores). Destructive or rewritten migrations
+require restoring the matching backup instead; see `docs/backup-restore.md`.
