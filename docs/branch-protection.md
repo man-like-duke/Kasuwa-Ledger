@@ -120,6 +120,14 @@ GitHub variables. Add the required variables before enabling those workflows.
    Also create the GitHub `production` environment with required reviewers; the
    `kasuwa-deploy` role trusts only the `environment:production` OIDC subject.
 
+   If the repository issues **immutable** OIDC subjects (`use_immutable_subject: true`, the
+   default for newer repositories), the subject is
+   `repo:<owner>@<owner-id>/<repo>@<repo-id>:...` instead of `repo:<owner>/<repo>:...`. Check with
+   `gh api repos/<owner>/<repo>/actions/oidc/customization/sub` and set `github_owner_id` plus
+   `github_repository_id` in `infra/bootstrap/terraform.tfvars` when it is enabled. Otherwise the
+   trust policies never match and OIDC fails with
+   `Not authorized to perform sts:AssumeRoleWithWebIdentity`.
+
 4. Do **not** create `GITHUB_TOKEN`; it is injected automatically.
 5. `GITLEAKS_LICENSE` is a **secret**, not a variable, and only required when this repository
    belongs to an organization. Add it under the **Secrets** tab for an org repo; personal
