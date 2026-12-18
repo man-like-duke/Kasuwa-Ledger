@@ -120,7 +120,7 @@ write_files:
       deadline=$((SECONDS + TIMEOUT_SECONDS))
       while true; do
         resolved="$(getent ahostsv4 "$DOMAIN" | awk '{print $1}' | sort -u || true)"
-        if printf '%s\n' "$resolved" | grep -qxF -- "$instance_ip"; then
+        if grep -qxF -- "$instance_ip" <<<"$resolved"; then
           echo "DNS for $DOMAIN resolves to $instance_ip"
           exit 0
         fi

@@ -39,7 +39,7 @@ deadline=$((SECONDS + TIMEOUT_SECONDS))
 log "waiting up to ${TIMEOUT_SECONDS}s for $DOMAIN to resolve to $instance_ip"
 while true; do
   resolved="$(getent ahostsv4 "$DOMAIN" 2>/dev/null | awk '{print $1}' | sort -u || true)"
-  if printf '%s\n' "$resolved" | grep -qxF -- "$instance_ip"; then
+  if grep -qxF -- "$instance_ip" <<<"$resolved"; then
     log "DNS for $DOMAIN resolves to $instance_ip"
     exit 0
   fi
