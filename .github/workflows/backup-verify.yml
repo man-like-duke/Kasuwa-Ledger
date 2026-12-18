@@ -95,7 +95,7 @@ jobs:
           fi
 
           remote_command="$(cat <<'EOF'
-          set -euo pipefail
+          set -eu
           cd /opt/kasuwa/repo
           ENV_FILE=/opt/kasuwa/.env KASUWA_ENV_FILE=/opt/kasuwa/.env \
             bash deploy/scripts/restore-test.sh

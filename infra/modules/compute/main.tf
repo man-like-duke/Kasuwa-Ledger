@@ -55,7 +55,7 @@ data "aws_iam_policy_document" "instance_minimum" {
   statement {
     sid       = "ReadKasuwaParameters"
     effect    = "Allow"
-    actions   = ["ssm:GetParameter", "ssm:GetParameters"]
+    actions   = ["ssm:GetParameter", "ssm:GetParameters", "ssm:GetParametersByPath"]
     resources = ["arn:${local.partition}:ssm:${local.region}:${local.account_id}:parameter/kasuwa/*"]
   }
 

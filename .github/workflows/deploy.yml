@@ -173,9 +173,9 @@ jobs:
           fi
 
           remote_command="$(cat <<EOF
-          set -euo pipefail
+          set -eu
           REPO_DIR=/opt/kasuwa/repo
-          if [[ ! -d "\$REPO_DIR/.git" ]]; then
+          if [ ! -d "\$REPO_DIR/.git" ]; then
             rm -rf "\$REPO_DIR"
             mkdir -p /opt/kasuwa
             git clone https://github.com/${REPOSITORY} "\$REPO_DIR"
@@ -296,7 +296,7 @@ jobs:
           fi
 
           remote_command="$(cat <<'EOF'
-          set -euo pipefail
+          set -eu
           cd /opt/kasuwa/repo
           bash deploy/scripts/rollback.sh
           EOF
