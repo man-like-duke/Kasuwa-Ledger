@@ -1,0 +1,264 @@
+#cloud-config
+timezone: UTC
+
+package_update: true
+package_upgrade: false
+
+packages:
+  - ca-certificates
+  - curl
+  - git
+  - jq
+  - unzip
+  - nginx
+  - certbot
+  - python3-certbot-nginx
+  - unattended-upgrades
+
+write_files:
+  - path: /usr/local/bin/kasuwa-duckdns-update.sh
+    owner: root:root
+    permissions: "0755"
+    content: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+
+      readonly PARAMETER_NAME='${duckdns_parameter_name}'
+      readonly SUBDOMAIN='${duckdns_subdomain}'
+      readonly REGION='${aws_region}'
+
+      token="$(/usr/local/bin/aws ssm get-parameter \
+        --name "$PARAMETER_NAME" \
+        --with-decryption \
+        --region "$REGION" \
+        --query 'Parameter.Value' \
+        --output text)"
+
+      if [[ -z "$token" || "$token" == "None" ]]; then
+        echo "DuckDNS token is missing from SSM parameter $PARAMETER_NAME" >&2
+        exit 1
+      fi
+
+      if [[ ! "$token" =~ ^[A-Za-z0-9-]+$ ]]; then
+        echo "DuckDNS token from SSM parameter $PARAMETER_NAME has an unexpected format" >&2
+        exit 1
+      fi
+
+      response="$(curl -fsS --max-time 20 --get 'https://www.duckdns.org/update' --config - <<EOF
+      data-urlencode = "domains=$SUBDOMAIN"
+      data-urlencode = "token=$token"
+      data-urlencode = "ip="
+      EOF
+      )"
+
+      if [[ "$response" != "OK" ]]; then
+        echo "DuckDNS update failed for $SUBDOMAIN: $response" >&2
+        exit 1
+      fi
+
+      echo "DuckDNS record updated for $SUBDOMAIN"
+
+  - path: /etc/systemd/system/kasuwa-duckdns-update.service
+    owner: root:root
+    permissions: "0644"
+    content: |
+      [Unit]
+      Description=Update the DuckDNS record for Kasuwa Ledger
+      Wants=network-online.target
+      After=network-online.target
+
+      [Service]
+      Type=oneshot
+      ExecStart=/usr/local/bin/kasuwa-duckdns-update.sh
+
+  - path: /etc/systemd/system/kasuwa-duckdns-update.timer
+    owner: root:root
+    permissions: "0644"
+    content: |
+      [Unit]
+      Description=Run the Kasuwa Ledger DuckDNS update at boot and every 5 minutes
+
+      [Timer]
+      OnBootSec=0
+      OnUnitActiveSec=5min
+      AccuracySec=30s
+      Unit=kasuwa-duckdns-update.service
+
+      [Install]
+      WantedBy=timers.target
+
+  - path: /usr/local/bin/kasuwa-wait-for-dns
+    owner: root:root
+    permissions: "0755"
+    content: |
+      #!/usr/bin/env bash
+      # Installed for the first deploy to call before requesting certificates.
+      # cloud-init installs this helper but does not run it.
+      set -euo pipefail
+
+      DOMAIN='${domain_name}'
+      if [[ $# -ge 1 && -n "$1" ]]; then
+        DOMAIN="$1"
+      fi
+
+      TIMEOUT_SECONDS=300
+      if [[ -n "$${KASUWA_DNS_TIMEOUT:-}" ]]; then
+        TIMEOUT_SECONDS="$KASUWA_DNS_TIMEOUT"
+      fi
+
+      token="$(curl -fsS --max-time 5 -X PUT 'http://169.254.169.254/latest/api/token' \
+        -H 'X-aws-ec2-metadata-token-ttl-seconds: 60')"
+      instance_ip="$(curl -fsS --max-time 5 \
+        -H "X-aws-ec2-metadata-token: $token" \
+        'http://169.254.169.254/latest/meta-data/public-ipv4')"
+
+      if [[ -z "$instance_ip" ]]; then
+        echo "Could not read the instance public IPv4 from IMDS" >&2
+        exit 1
+      fi
+
+      deadline=$((SECONDS + TIMEOUT_SECONDS))
+      while true; do
+        resolved="$(getent ahostsv4 "$DOMAIN" | awk '{print $1}' | sort -u || true)"
+        if printf '%s\n' "$resolved" | grep -qxF -- "$instance_ip"; then
+          echo "DNS for $DOMAIN resolves to $instance_ip"
+          exit 0
+        fi
+        if (( SECONDS >= deadline )); then
+          echo "Timed out after $TIMEOUT_SECONDS seconds waiting for $DOMAIN to resolve to $instance_ip" >&2
+          exit 1
+        fi
+        sleep 5
+      done
+
+  - path: /usr/local/sbin/kasuwa-first-boot.sh
+    owner: root:root
+    permissions: "0755"
+    content: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+
+      export DEBIAN_FRONTEND=noninteractive
+
+      # Nginx is installed now so the first deploy only configures it. Stop and disable the
+      # package default site so the stock welcome page is never served before that deploy.
+      systemctl disable --now nginx
+      rm -f /etc/nginx/sites-enabled/default
+
+      # --- 2 GB swap and swappiness=10, applied now and persistent in fstab/sysctl --------
+      if ! swapon --show=NAME --noheadings | grep -qF -- '/swapfile'; then
+        if [[ ! -f /swapfile ]]; then
+          if ! fallocate -l 2G /swapfile; then
+            rm -f /swapfile
+            dd if=/dev/zero of=/swapfile bs=1M count=2048 status=none
+          fi
+        fi
+        chmod 600 /swapfile
+        mkswap /swapfile >/dev/null
+        swapon /swapfile
+      fi
+
+      if ! grep -qE '^/swapfile[[:space:]]' /etc/fstab; then
+        printf '/swapfile none swap sw 0 0\n' >> /etc/fstab
+      fi
+
+      printf 'vm.swappiness=10\n' > /etc/sysctl.d/99-kasuwa-swap.conf
+      sysctl -p /etc/sysctl.d/99-kasuwa-swap.conf >/dev/null
+      test "$(cat /proc/sys/vm/swappiness)" = "10"
+
+      # --- Directories expected by the application, certbot and node_exporter ------------
+      install -d -m 0755 /opt/kasuwa /var/www/certbot /var/lib/node_exporter/textfile_collector
+
+      # --- Docker Engine and Compose v2 from the official Docker apt repository -----------
+      # The official repository provides the current engine and the Compose v2 plugin;
+      # Ubuntu's docker.io package lacks the official plugin packaging.
+      install -m 0755 -d /etc/apt/keyrings
+      if [[ ! -s /etc/apt/keyrings/docker.asc ]]; then
+        curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+        chmod a+r /etc/apt/keyrings/docker.asc
+      fi
+
+      architecture="$(dpkg --print-architecture)"
+      codename="$(. /etc/os-release && echo "$VERSION_CODENAME")"
+      printf 'deb [arch=%s signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu %s stable\n' "$architecture" "$codename" > /etc/apt/sources.list.d/docker.list
+
+      apt-get -o DPkg::Lock::Timeout=120 update
+      apt-get -o DPkg::Lock::Timeout=120 install -y \
+        docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+      systemctl enable --now docker
+      systemctl is-active --quiet docker
+      docker --version
+      docker compose version
+
+      # --- AWS CLI v2 from the official installer ----------------------------------------
+      # Not snap: no snapd seeding delay on first boot and a deterministic /usr/local/bin/aws.
+      if [[ ! -x /usr/local/bin/aws ]]; then
+        case "$(uname -m)" in
+          x86_64) aws_arch="x86_64" ;;
+          aarch64|arm64) aws_arch="aarch64" ;;
+          *)
+            echo "Unsupported architecture for AWS CLI v2: $(uname -m)" >&2
+            exit 1
+            ;;
+        esac
+
+        tmp_dir="$(mktemp -d)"
+        trap 'rm -rf "$tmp_dir"' EXIT
+        curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-$aws_arch.zip" -o "$tmp_dir/awscliv2.zip"
+        unzip -q "$tmp_dir/awscliv2.zip" -d "$tmp_dir"
+        "$tmp_dir/aws/install" --install-dir /usr/local/aws-cli --bin-dir /usr/local/bin
+        rm -rf "$tmp_dir"
+        trap - EXIT
+      fi
+      /usr/local/bin/aws --version
+
+      # --- SSM agent: preinstalled on Canonical AMIs, enable and verify it ---------------
+      ssm_unit=""
+      for candidate in amazon-ssm-agent.service snap.amazon-ssm-agent.amazon-ssm-agent.service; do
+        if systemctl cat "$candidate" >/dev/null 2>&1; then
+          ssm_unit="$candidate"
+          break
+        fi
+      done
+
+      if [[ -z "$ssm_unit" ]]; then
+        echo "amazon-ssm-agent service not found; Canonical AMIs are expected to preinstall it" >&2
+        exit 1
+      fi
+
+      if ! systemctl enable "$ssm_unit" >/dev/null 2>&1; then
+        # Snap-provided units are managed by snapd and may not be enable-able via systemctl.
+        if command -v snap >/dev/null 2>&1; then
+          snap start amazon-ssm-agent >/dev/null 2>&1 || true
+        fi
+      fi
+      systemctl start "$ssm_unit" || true
+
+      ssm_active=false
+      for attempt in $(seq 1 15); do
+        if systemctl is-active --quiet "$ssm_unit"; then
+          ssm_active=true
+          break
+        fi
+        sleep 2
+      done
+      if [[ "$ssm_active" != "true" ]]; then
+        echo "amazon-ssm-agent ($ssm_unit) is not running" >&2
+        exit 1
+      fi
+
+      # --- Unattended security upgrades --------------------------------------------------
+      printf 'APT::Periodic::Update-Package-Lists "1";\nAPT::Periodic::Unattended-Upgrade "1";\n' > /etc/apt/apt.conf.d/20auto-upgrades
+      systemctl enable --now unattended-upgrades.service
+      systemctl enable --now apt-daily.timer apt-daily-upgrade.timer
+
+      # --- DuckDNS update timer: immediately at boot, then every 5 minutes ---------------
+      systemctl daemon-reload
+      systemctl enable --now kasuwa-duckdns-update.timer
+      systemctl is-enabled --quiet kasuwa-duckdns-update.timer
+
+      # The application is intentionally not cloned, pulled or started here. Deploys own that.
+      echo "Kasuwa Ledger first-boot setup complete"
+
+runcmd:
+  - ["/usr/local/sbin/kasuwa-first-boot.sh"]

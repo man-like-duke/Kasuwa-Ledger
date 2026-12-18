@@ -45,8 +45,8 @@ updates:
         patterns: ["*"]
 
   # Dependabot fails with directory_not_found for a missing directory, so the
-  # /infra/envs/prod entry is enabled together with that stack. The bootstrap stack
-  # and the github-oidc module exist now; the module has no external dependencies.
+  # /infra/envs/prod entry is enabled together with that stack. The shared modules
+  # have no external dependencies of their own to track.
   - package-ecosystem: terraform
     directory: "/infra/bootstrap"
     schedule:
@@ -55,4 +55,14 @@ updates:
     open-pull-requests-limit: 3
     groups:
       terraform-providers:
+        patterns: ["*"]
+
+  - package-ecosystem: terraform
+    directory: "/infra/envs/prod"
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 3
+    groups:
+      terraform-prod-providers:
         patterns: ["*"]
