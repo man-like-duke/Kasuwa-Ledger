@@ -241,3 +241,10 @@ uvx --from checkov checkov -d infra --config-file infra/.checkov.yaml --compact
 the lock files are committed. No AWS credentials are needed for `validate`. Do not run
 `terraform apply` without replacing the backend placeholders and supplying the required
 `terraform.tfvars` values.
+
+On pull requests touching `infra/**`, `.github/workflows/infra.yml` runs the same `fmt`,
+`validate` and Checkov checks and posts a plan-only `terraform plan` for `infra/envs/prod` to
+the pull request. There is no apply job in CI; see `docs/known-limitations.md`. The plan uses
+the `AWS_PLAN_ROLE_ARN` and `DOMAIN` repository variables documented in
+`docs/branch-protection.md`; before bootstrap has been applied it posts a skip comment while
+the static checks still run and report.
