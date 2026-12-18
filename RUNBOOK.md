@@ -191,3 +191,27 @@ remains beyond the two S3 buckets.
 - Backups/restore: `docs/backup-restore.md`.
 - Prometheus config/rules: `make check-monitoring`.
 - Alert drill: `make drill`.
+
+## 11. Troubleshooting
+
+### `Could not assume role with OIDC: Not authorized to perform sts:AssumeRoleWithWebIdentity`
+
+The workflow reached STS but the trust policy conditions did not match the token's claims. Check
+the two conditions in order:
+
+1. **Subject format.** `gh api repos/<owner>/<repo>/actions/oidc/customization/sub` reports
+   `use_immutable_subject`. When it is `true`, GitHub issues
+   `repo:<owner>@<owner-id>/<repo>@<repo-id>:...` (for example
+   `repo:man-like-duke@196172008/Kasuwa-Ledger@1494823767:pull_request`), not the classic
+   `repo:<owner>/<repo>:...`. Set `github_owner_id` and `github_repository_id` in
+   `infra/bootstrap/terraform.tfvars` and re-apply the trust policy; the IDs are the `owner.id`
+   and `id` fields of `gh api repos/<owner>/<repo>`.
+2. **Environment subject.** `kasuwa-deploy` trusts only `environment:production`, which GitHub
+   only puts in the token for jobs that declare `environment: production`. A job without the
+   environment gets `...:ref:refs/heads/main` and is denied.
+3. **Role ARN variable.** `AWS_PLAN_ROLE_ARN` / `AWS_DEPLOY_ROLE_ARN` must name an existing role in
+   the same account that owns the OIDC provider.
+
+CloudTrail (`eventName=AssumeRoleWithWebIdentity`) confirms the rejection time; it does not log
+the token claims. A `terraform plan` in `infra/bootstrap` should report no changes after any manual
+trust-policy fix.
