@@ -12,6 +12,18 @@ locals {
   plan_role_name   = "kasuwa-plan"
   deploy_role_name = "kasuwa-deploy"
 
+  # GitHub can issue immutable subject claims that embed the numeric owner and
+  # repository IDs (repo:OWNER@OWNER_ID/REPO@REPO_ID:...). Repositories created
+  # after the rollout use that format by default, and a trust policy written for
+  # the classic `repo:OWNER/REPO:...` form then fails with AccessDenied. Supplying
+  # both IDs switches the trust policies to the immutable form.
+  immutable_subject = var.github_owner_id != "" && var.github_repository_id != ""
+  repo_subject = (
+    local.immutable_subject
+    ? "repo:${var.github_owner}@${var.github_owner_id}/${var.github_repo}@${var.github_repository_id}"
+    : "repo:${var.github_owner}/${var.github_repo}"
+  )
+
   # var.create_oidc_provider is an ownership decision, not a toggle to flip after the
   # fact: the resource has prevent_destroy, so changing true -> false is rejected
   # instead of deleting a provider that other projects may also trust.
@@ -64,7 +76,7 @@ data "aws_iam_policy_document" "plan_assume_role" {
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = ["repo:${var.github_owner}/${var.github_repo}:pull_request"]
+      values   = ["${local.repo_subject}:pull_request"]
     }
   }
 }
@@ -139,7 +151,7 @@ data "aws_iam_policy_document" "deploy_assume_role" {
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = ["repo:${var.github_owner}/${var.github_repo}:environment:production"]
+      values   = ["${local.repo_subject}:environment:production"]
     }
   }
 }

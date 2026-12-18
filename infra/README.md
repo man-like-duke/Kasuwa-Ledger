@@ -164,8 +164,29 @@ project trusts. Treat `create_oidc_provider` as a one-time ownership decision; c
 
 | Role | Trust subject | Permissions |
 |---|---|---|
-| `kasuwa-plan` | `repo:<owner>/<repo>:pull_request` | AWS managed `ReadOnlyAccess`, plus read/write on the state bucket (Terraform lock + state) |
-| `kasuwa-deploy` | `repo:<owner>/<repo>:environment:production` | `ssm:SendCommand` on `AWS-RunShellScript` and on instances tagged `Project=kasuwa-ledger`, plus command status reads and `ec2:DescribeInstances` |
+| `kasuwa-plan` | `repo:<owner>@<owner-id>/<repo>@<repo-id>:pull_request` (or the classic `repo:<owner>/<repo>:pull_request` when the IDs are unset) | AWS managed `ReadOnlyAccess`, plus read/write on the state bucket (Terraform lock + state) |
+| `kasuwa-deploy` | `repo:<owner>@<owner-id>/<repo>@<repo-id>:environment:production` (or the classic form when the IDs are unset) | `ssm:SendCommand` on `AWS-RunShellScript` and on instances tagged `Project=kasuwa-ledger`, plus command status reads and `ec2:DescribeInstances` |
+
+### Immutable OIDC subjects
+
+GitHub can issue **immutable** subject claims that embed the numeric owner and repository IDs,
+for example `repo:man-like-duke@196172008/Kasuwa-Ledger@1494823767:pull_request`. Repositories
+created after the rollout use this format by default, and a trust policy written only for the
+classic `repo:<owner>/<repo>:...` form then fails with
+`Not authorized to perform sts:AssumeRoleWithWebIdentity` even though every name matches.
+
+Check which format the repository uses:
+
+```bash
+gh api repos/<owner>/<repo>/actions/oidc/customization/sub
+# use_immutable_subject=true  -> supply the IDs
+# use_immutable_subject=false -> the classic form is correct
+```
+
+When the repository uses immutable subjects, set `github_owner_id` and `github_repository_id`
+(both must be set) in `infra/bootstrap/terraform.tfvars`; the module then renders the immutable
+form. The IDs are the `owner.id` and `id` fields of `gh api repos/<owner>/<repo>`. They are public
+identifiers, not secrets, and they keep the trust policy valid across renames and transfers.
 
 Create the GitHub `production` environment with required reviewers before wiring the deploy
 workflow. The environment subject is only issued for jobs that reference that environment.

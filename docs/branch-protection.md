@@ -108,6 +108,7 @@ GitHub variables. Add the required variables before enabling those workflows.
    | `AWS_PLAN_ROLE_ARN` | `arn:aws:iam::123456789012:role/kasuwa-plan` | OIDC role assumed by `infra.yml` for pull-request plans; plan is skipped until this is set |
    | `AWS_REGION` | `us-east-1` | region for OIDC, EC2 discovery, SSM calls and the Terraform plan (defaults to `us-east-1` for `infra.yml`) |
    | `DOMAIN` | `kasuwa-ledger.duckdns.org` | runner smoke test URL (`https://$DOMAIN`) and the production Terraform `domain_name` |
+   | `CURL_INSECURE` | `true` or `false` | passed to `smoke-test.sh` so a staging certificate is accepted; set `false` once production TLS is trusted |
    | `TF_STATE_BUCKET_NAME` | `kasuwa-ledger-tfstate-123456789012` | optional: overrides the default Terraform state bucket name derived from the account ID |
    | `TF_BACKUPS_BUCKET_NAME` | `kasuwa-ledger-backups-123456789012` | optional: overrides the default backups bucket name derived from the account ID |
 
@@ -118,6 +119,14 @@ GitHub variables. Add the required variables before enabling those workflows.
 
    Also create the GitHub `production` environment with required reviewers; the
    `kasuwa-deploy` role trusts only the `environment:production` OIDC subject.
+
+   If the repository issues **immutable** OIDC subjects (`use_immutable_subject: true`, the
+   default for newer repositories), the subject is
+   `repo:<owner>@<owner-id>/<repo>@<repo-id>:...` instead of `repo:<owner>/<repo>:...`. Check with
+   `gh api repos/<owner>/<repo>/actions/oidc/customization/sub` and set `github_owner_id` plus
+   `github_repository_id` in `infra/bootstrap/terraform.tfvars` when it is enabled. Otherwise the
+   trust policies never match and OIDC fails with
+   `Not authorized to perform sts:AssumeRoleWithWebIdentity`.
 
 4. Do **not** create `GITHUB_TOKEN`; it is injected automatically.
 5. `GITLEAKS_LICENSE` is a **secret**, not a variable, and only required when this repository
