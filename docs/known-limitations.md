@@ -208,11 +208,11 @@ The workflow default is `contents: read`. Only `publish` adds `packages: write` 
 `id-token: write` for provenance). PR workflows run with read-only tokens and no registry
 credentials.
 
-### Dependabot Terraform entries are added with the infra stacks
+### Dependabot Terraform entries cover both stacks
 Dependabot fails a version-update job with `directory_not_found` when a configured directory does
-not exist, so the `/infra/envs/prod` entry is enabled together with that stack. The
-`/infra/bootstrap` entry exists now; `infra/modules/github-oidc` has no external dependencies to
-track. The `docker-compose` entry tracks the hardcoded `postgres:16-alpine` image in
+not exist, so the `terraform` entries were enabled together with the stacks. `/infra/bootstrap`
+and `/infra/envs/prod` are tracked now; the shared modules have no external dependencies of their
+own. The `docker-compose` entry tracks the hardcoded `postgres:16-alpine` image in
 `deploy/compose.yml`; the API image is built from `${IMAGE_REPO}:${IMAGE_TAG}` and is not a
 Dependabot-managed dependency.
 
@@ -310,8 +310,96 @@ thumbprints, which affects every project that uses it; this stack only pins the 
 not stop resources or deny API calls, so a runaway instance or data transfer still incurs cost.
 The emails also go to a single address with no on-call rotation.
 
+### The network has one public subnet, no NAT and no private tier
+The VPC contains one public subnet in one availability zone (the zone-name filter pins
+`<region>a`). An AZ outage takes the instance down, and the instance is the only production
+server. There is no NAT gateway and no private subnet: Postgres, the API and monitoring all
+run on the same public-subnet host, and isolation relies on the security group and Docker's
+loopback port binds rather than subnet segmentation. Pinning the `a` suffix
+keeps the placement deterministic; a region without an `a` zone would fail at plan time.
+
+### The instance has a dynamic public IPv4 address and no EIP
+Public ingress needs a public IP because there is no NAT, load balancer or EIP. The address is
+assigned with `associate_public_ip_address = true`; stopping and starting the instance can
+change it. The DuckDNS timer corrects the record at boot and within five minutes of a change,
+but clients that cache or hardcode the IP will break, and the address cannot be allowlisted
+statically. `CKV_AWS_88` is skipped for this requirement.
+
+### Only ports 80 and 443 are reachable, and egress is unrestricted
+Port 22 is absent and no key pair is created; administration and deploys use SSM Session
+Manager and Run Command. If the SSM agent or its role is broken there is no SSH fallback;
+recovery requires replacing the instance (or using out-of-band console tooling). Port 80 is
+open to the world
+for ACME HTTP-01 and the HTTP-to-HTTPS redirect (`CKV_AWS_260` skipped). Outbound traffic is
+open to `0.0.0.0/0` so Docker Hub, GitHub, DuckDNS, AWS APIs and Ubuntu repositories are
+reachable directly (`CKV_AWS_382` skipped); a compromised process can therefore make
+arbitrary outbound connections.
+
+### No VPC flow logs or EC2 detailed monitoring
+VPC flow logs are not enabled (`CKV2_AWS_11` skipped): the portfolio account has no central
+CloudWatch Logs archive, and flow logs would add a log group, IAM role and ingestion cost.
+EC2 detailed CloudWatch monitoring is also disabled (`CKV_AWS_126` skipped); Prometheus with
+node_exporter is the monitoring path. Network flows and per-instance CloudWatch metrics are
+therefore not retained, so investigations rely on host metrics and application logs.
+
+### Checkov EBS-optimized skip is an instance-type default
+`t3.micro` is EBS-optimized by default at no extra charge, so the provider attribute is
+omitted rather than forced. Checkov cannot infer that default and reports `CKV_AWS_135`;
+the skip is valid only while `instance_type` remains an EBS-optimized-by-default type. If the
+instance type is changed to one where optimization is optional, revisit this skip.
+
+### Cloud-init replaces the instance on change
+Cloud-init runs on first boot only and `user_data_replace_on_change = true`. Editing the
+template or a variable that feeds it replaces the instance, including the root volume and the
+public IP, rather than applying a change in place. A failed first boot is visible in
+`/var/log/cloud-init-output.log` through SSM, but there is no SSH fallback if the agent is
+unavailable. First boot also needs outbound internet for the Docker key/repository and the
+AWS CLI installer; failures stop cloud-init loudly.
+
+### Docker and AWS CLI v2 sit outside Ubuntu's normal update path
+Docker comes from Docker's official apt repository with its own signing key and source list;
+the key and packages are fetched over HTTPS from Docker on first boot and package versions are
+not pinned. AWS CLI v2 is the latest official installer downloaded at first boot with no
+pinned version or checksum to `/usr/local/bin/aws`, so unattended-upgrades does not update it.
+Both need periodic manual review; enabling unattended-upgrades covers OS packages only and
+automatic reboot is not configured, so kernel updates still require a maintenance reboot.
+
+### Nginx and certbot are installed but not configured by cloud-init
+Nginx is stopped, disabled and its default site is removed after package installation;
+certbot and `python3-certbot-nginx` are installed without any certificate or vhost request.
+Until the first deploy configures nginx and obtains a certificate, ports 80 and 443 serve
+nothing. `deploy/scripts/wait-for-dns.sh` is not present in this repository, so its behavior
+is installed inline as `/usr/local/bin/kasuwa-wait-for-dns`; cloud-init does not run it. The
+first deploy must call that helper before requesting certificates or DuckDNS may still resolve
+elsewhere.
+
+### DuckDNS updates use a timer and the instance role
+The DuckDNS timer runs immediately at boot and then every five minutes, so a changed public
+IP can take up to five minutes to propagate. The first run can fail before SSM registration
+or `/kasuwa/duckdns_token` exists; the timer retries every five minutes and failures appear
+in the journal. The token is read from SSM SecureString with `--with-decryption` and passed
+to curl through stdin/config rather than on the command line or disk, but a root shell on the
+instance can still read it from SSM.
+
+### Instance IAM is prefix-scoped, not secret-by-secret
+The inline policy allows `ssm:GetParameter` and `ssm:GetParameters` on every parameter under
+`/kasuwa/*`, including the DB password and application secret, and `kms:Decrypt` through the
+SSM service on the AWS-managed `alias/aws/ssm` key. Any root shell on the host (Session
+Manager is root) can read all of them. The S3 grant is list/get/put on the backups bucket
+only, with no delete object permission; a compromised host can still read database dumps and
+overwrite objects, with bucket versioning and 14-day retention as the recovery window.
+
+### Swap is a file on the encrypted root volume
+The 2 GiB swapfile shares the 16 GiB gp3 root volume with the OS, Docker images and the
+Postgres volume. It is encrypted at rest with the root volume and persists via fstab, but EBS
+swap is slow and heavy memory pressure can still trigger the OOM killer. There is no separate
+swap volume or hibernation.
+
 ### Checkov skips are deliberate
-`infra/.checkov.yaml` skips access logging, cross-region replication, SSE-KMS and S3 event
-notifications. Each skip has a reason in the file; no skip hides a fixable issue without a
-documented trade-off. Checkov passes the `Resource: "*"` deploy statement because these SSM/EC2
-actions are not restrictable, so they are not skipped.
+`infra/.checkov.yaml` skips S3 access logging, cross-region replication, SSE-KMS, S3 event
+notifications, VPC flow logs, EC2 detailed monitoring, the EBS-optimized check, the public IP
+requirement, open port 80 ingress, open egress, and `CKV2_AWS_5`. Every skip has a reason in
+the file and a matching trade-off above; `CKV2_AWS_5` is a Checkov false positive caused by
+the security group being passed through module outputs into the compute module rather than
+referenced in the same file. Checkov passes the `Resource: "*"` deploy statement because
+these SSM/EC2 actions are not restrictable, so they are not skipped.

@@ -1,22 +1,28 @@
 # Infrastructure
 
 Terraform for the AWS account that runs Kasuwa Ledger. The application itself stays in
-`deploy/`; this directory owns the state bucket, the backups bucket, the budget alarm and the
-GitHub OIDC roles.
+`deploy/`; this directory owns the state and backups buckets, the budget alarm, the GitHub
+OIDC roles, and the production network, security group and EC2 instance.
 
 ```
 infra/
-  bootstrap/            local-state stack, applied once by a human
+  bootstrap/            local-state stack applied once: buckets, budget, OIDC roles
   modules/github-oidc/  OIDC provider (optional) and the plan/deploy roles
+  modules/network/      one VPC, one public subnet in one AZ, IGW, public route table
+  modules/security/     port 80/443 ingress, no SSH, all outbound traffic
+  modules/compute/      Ubuntu 24.04 instance, instance role, cloud-init template
+  envs/prod/            production stack: S3 backend plus the network/security/compute modules
 ```
 
 ## Apply order
 
 1. **Bootstrap** creates the S3 state bucket, the S3 backups bucket, the monthly budget and the
    two GitHub OIDC roles. It uses local state because the state bucket does not exist yet.
-2. Every later stack (`infra/envs/...`) uses the bootstrap state bucket as its S3 backend with
-   S3-native locking (`use_lockfile = true`). The `kasuwa-plan` role already has the object
-   permissions the lock file needs.
+2. **Production** uses the bootstrap state bucket as its S3 backend with S3-native locking
+   (`use_lockfile = true`). The `kasuwa-plan` role already has the object permissions the lock
+   file needs.
+
+### 1. Bootstrap
 
 ```powershell
 cd infra\bootstrap
@@ -34,6 +40,106 @@ resources and there is no remote lock or backup for it.
 
 Both buckets and an OIDC provider created by this stack have `prevent_destroy`. `terraform
 destroy` is expected to fail until those lifecycle blocks are removed deliberately.
+
+Save `state_bucket_name` and `backups_bucket_name` from the outputs for the production stack.
+
+### 2. Production
+
+Before applying, create the SSM parameters under `/kasuwa/`. Cloud-init reads
+`/kasuwa/duckdns_token` immediately; the deploy workflow needs `/kasuwa/db_password` and
+`/kasuwa/secret_key` later. Values are SecureStrings created by hand, never committed.
+
+Fill the two placeholders in `infra/envs/prod/backend.tf` manually; backend blocks cannot read
+variables:
+
+| Placeholder | Value |
+|---|---|
+| `REPLACE_WITH_STATE_BUCKET_NAME` | bootstrap `state_bucket_name` output |
+| `REPLACE_WITH_REGION` | region of the state bucket, matching `aws_region` (default `us-east-1`) |
+
+Then copy the variables example and fill the two required inputs:
+
+```powershell
+cd infra\envs\prod
+Copy-Item terraform.tfvars.example terraform.tfvars
+# fill backups_bucket_name (bootstrap output) and domain_name (your DuckDNS name)
+terraform init
+terraform plan -out prod.tfplan
+terraform apply prod.tfplan
+terraform output
+```
+
+Required `terraform.tfvars` values:
+
+- `backups_bucket_name` — bootstrap `backups_bucket_name` output.
+- `domain_name` — lowercase DuckDNS name, for example `kasuwa-ledger.duckdns.org`.
+
+All other variables have defaults; see `terraform.tfvars.example`. `aws_region` must match the
+region filled into `backend.tf`. `terraform.tfvars` and `.tfplan` files are gitignored.
+
+Outputs:
+
+| Output | Meaning |
+|---|---|
+| `instance_id` | EC2 instance ID used as the SSM target |
+| `public_ip` | Current public IPv4 address (no EIP; use the DuckDNS name for traffic) |
+| `public_dns` | AWS public DNS name of the instance |
+
+### Production architecture
+
+- **Network** (`modules/network`): one VPC, one public subnet pinned to the first AZ suffix `a`
+  in the configured region, an internet gateway and a public route table. No NAT gateway, no
+  private subnets. The VPC default security group is emptied. `map_public_ip_on_launch` is
+  `false`; the instance opts into a public IP explicitly.
+- **Security** (`modules/security`): one security group allowing inbound TCP 80 and 443 from
+  `0.0.0.0/0` and all outbound traffic. Port 22 is absent and no key pair is created.
+- **Compute** (`modules/compute`): Ubuntu 24.04 LTS AMI resolved from the Canonical SSM public
+  parameter, `t3.micro` by default, IMDSv2 required, encrypted gp3 root volume (16 GiB,
+  `delete_on_termination = true`), and tags including `Project = kasuwa-ledger` (used by the
+  deploy role's SSM condition). No `aws_eip` resource exists anywhere.
+- **Instance role**: `AmazonSSMManagedInstanceCore` plus one inline policy limited to:
+  `ssm:GetParameter`/`ssm:GetParameters` on `/kasuwa/*`; `kms:Decrypt` on the AWS-managed
+  `alias/aws/ssm` key restricted with `kms:ViaService = ssm.<region>.amazonaws.com`; and
+  `s3:ListBucket`, `s3:GetObject`, `s3:PutObject` on the backups bucket only. No delete or
+  wildcard bucket permissions.
+
+### Cloud-init decisions
+
+`modules/compute/cloud-init.yaml.tftpl` runs once on first boot and never starts the app.
+
+- **Swap**: creates a 2 GiB `/swapfile`, adds it to `/etc/fstab`, writes
+  `/etc/sysctl.d/99-kasuwa-swap.conf` with `vm.swappiness=10`, and applies it immediately.
+- **Docker**: installed from Docker's official apt repository (`docker-ce`, CLI, containerd,
+  buildx and Compose v2 plugins). The official repository is used instead of `docker.io` for
+  the official Compose v2 plugin and current engine; the trade-off is a third-party apt key
+  and repository managed outside Ubuntu's archive.
+- **AWS CLI v2**: installed with the official installer to `/usr/local/bin/aws` rather than
+  snap. This avoids a first-boot snapd seeding delay and is deterministic, but
+  unattended-upgrades does not update it.
+- **Packages**: `nginx`, `certbot`, `python3-certbot-nginx`, `git`, `jq`, `unzip`, `curl`,
+  `ca-certificates` and `unattended-upgrades`.
+- **SSM agent**: verifies the preinstalled `amazon-ssm-agent` unit (package or snap unit),
+  enables it and waits for it to become active; cloud-init fails loudly if no unit exists.
+- **Directories**: `/opt/kasuwa`, `/var/www/certbot` and
+  `/var/lib/node_exporter/textfile_collector`.
+- **DuckDNS**: `/usr/local/bin/kasuwa-duckdns-update.sh` reads
+  `/kasuwa/duckdns_token` from SSM with `--with-decryption` and updates the subdomain derived
+  from `domain_name`. A systemd timer runs it once at boot (`OnBootSec=0`) and then every five
+  minutes (`OnUnitActiveSec=5min`). The token is not written to disk or command-line arguments;
+  the first run may fail before SSM registration finishes and the timer retries.
+- **Wait for DNS**: `deploy/scripts/wait-for-dns.sh` does not exist in the repository, so the
+  behavior is installed inline as `/usr/local/bin/kasuwa-wait-for-dns`. It reads the instance
+  public IPv4 via IMDSv2 and polls `getent ahostsv4` until the DuckDNS name matches (300 second
+  default timeout). Cloud-init does **not** run it; the first deploy should call it before
+  requesting certificates.
+- **Nginx**: installed but stopped, disabled and its stock default site removed after package
+  installation. The first deploy configures the real vhost, TLS and enables nginx, so no
+  default welcome page is served in the meantime.
+- **Unattended upgrades**: writes `/etc/apt/apt.conf.d/20auto-upgrades` and enables
+  `unattended-upgrades.service`, `apt-daily.timer` and `apt-daily-upgrade.timer`. No automatic
+  reboot is configured.
+- **No app start**: no repository clone, Compose pull/up, `.env` or certificate request runs
+  at boot.
 
 ## GitHub OIDC provider ownership
 
@@ -63,14 +169,58 @@ project trusts. Treat `create_oidc_provider` as a one-time ownership decision; c
 Create the GitHub `production` environment with required reviewers before wiring the deploy
 workflow. The environment subject is only issued for jobs that reference that environment.
 
-The deploy role can only send commands to instances tagged `Project=kasuwa-ledger`. The
-instance created by the later compute stack must carry that tag, or deploys will fail closed.
+The deploy role can only send commands to instances tagged `Project=kasuwa-ledger`; the compute
+stack applies that tag to the instance, or deploys fail closed.
 
 ## Broad permissions
 
 `ReadOnlyAccess` is account-wide, and the three command/instance read actions need
 `Resource: "*"`. See `docs/known-limitations.md` for the exact reasoning, the state-write risk on
-the plan role, and the fact that a budget notification is not a spending cap.
+the plan role, the public-subnet/instance trade-offs and the fact that a budget notification is
+not a spending cap.
+
+## Post-apply verification
+
+From an operator machine with the Session Manager plugin installed and AWS credentials that can
+call SSM:
+
+```powershell
+aws ssm describe-instance-information `
+  --region us-east-1 `
+  --query "InstanceInformationList[?InstanceId=='<instance_id>']" `
+  --output table
+
+aws ssm start-session --target <instance_id> --region us-east-1
+```
+
+`describe-instance-information` should show `PingStatus` as `Online` and the Ubuntu platform
+name/version. Inside the session run:
+
+```bash
+cloud-init status --long
+swapon --show
+free -h
+cat /proc/sys/vm/swappiness
+grep '^/swapfile ' /etc/fstab
+docker --version && docker compose version
+systemctl is-active docker
+/usr/local/bin/aws --version
+ls -ld /opt/kasuwa /var/www/certbot /var/lib/node_exporter/textfile_collector
+systemctl is-active amazon-ssm-agent || systemctl is-active snap.amazon-ssm-agent.amazon-ssm-agent.service
+systemctl list-timers kasuwa-duckdns-update.timer --all
+systemctl status kasuwa-duckdns-update.timer --no-pager
+journalctl -u kasuwa-duckdns-update.service -n 20 --no-pager
+getent ahostsv4 <domain_name>
+apt-config dump APT::Periodic::Unattended-Upgrade
+systemctl is-enabled nginx || true
+```
+
+Expected: `cloud-init status` is `done`, swap is active at 2 GiB with swappiness `10`, Docker
+and the Compose v2 plugin report versions, the DuckDNS timer is enabled and its service journal
+shows an `OK` update, `getent` resolves the domain to `public_ip`, nginx is inactive/disabled
+waiting for the first deploy, and the DuckDNS/SSM timers are listed. If the first DuckDNS run
+happened before SSM registration or parameter creation completed, wait up to five minutes and
+check the journal again.
 
 ## Validation
 
@@ -79,8 +229,14 @@ terraform fmt -recursive -check infra
 cd infra\bootstrap
 terraform init -backend=false
 terraform validate
-checkov -d ..\..\infra --config-file ..\..\infra\.checkov.yaml
+cd ..\envs\prod
+terraform init -backend=false
+terraform validate
+cd ..\..\..
+uvx --from checkov checkov -d infra --config-file infra/.checkov.yaml --compact
 ```
 
-`init -backend=false` downloads the provider and writes `.terraform.lock.hcl`; the lock file is
-committed. No AWS credentials are needed for `validate`.
+`init -backend=false` downloads the providers and writes each stack's `.terraform.lock.hcl`;
+the lock files are committed. No AWS credentials are needed for `validate`. Do not run
+`terraform apply` without replacing the backend placeholders and supplying the required
+`terraform.tfvars` values.

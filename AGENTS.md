@@ -26,7 +26,7 @@ app/
   errors.py       Domain exceptions mapped to HTTP status codes
 tests/            pytest suite (SQLite in-memory)
 deploy/           compose stack, monitoring config, backup scripts and systemd units
-infra/            Terraform: local-state bootstrap stack and reusable modules
+infra/            Terraform: bootstrap/prod stacks and reusable modules
 docs/             Architecture notes and known limitations
 ```
 

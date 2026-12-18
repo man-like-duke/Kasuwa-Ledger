@@ -29,3 +29,33 @@ skip-check:
   # No S3 event notifications are used. Nothing consumes object-created events;
   # backups are pulled by the restore test on demand.
   - CKV2_AWS_62
+
+  # No central CloudWatch Logs archive exists in this portfolio account; VPC flow logs
+  # would add a log group, IAM role and ingestion cost with no consumer. Ingress is
+  # limited to 80/443 and administration goes through SSM.
+  - CKV2_AWS_11
+
+  # Prometheus with node_exporter is the monitoring path. EC2 detailed CloudWatch
+  # monitoring adds per-instance cost and has no dashboard or alarm consumer here.
+  - CKV_AWS_126
+
+  # T3 instances are EBS-optimized by default at no extra charge; forcing the attribute
+  # is unnecessary and Checkov does not infer the instance-type default.
+  - CKV_AWS_135
+
+  # A public IP is required on the instance: there is no NAT gateway, EIP or load
+  # balancer, and DuckDNS points the domain at this instance's public IPv4.
+  - CKV_AWS_88
+
+  # Port 80 must be reachable from anywhere for the ACME HTTP-01 challenge and the
+  # HTTP-to-HTTPS redirect. Port 22 is intentionally absent.
+  - CKV_AWS_260
+
+  # Outbound 0.0.0.0/0 is an explicit requirement: Docker Hub, GitHub, DuckDNS,
+  # AWS APIs and Ubuntu package repositories are all reached directly.
+  - CKV_AWS_382
+
+  # Checkov does not follow module output -> module input wiring. This group is passed
+  # as security_group_ids into module.compute and attached to aws_instance.this
+  # (vpc_security_group_ids); Terraform validates the attachment.
+  - CKV2_AWS_5
