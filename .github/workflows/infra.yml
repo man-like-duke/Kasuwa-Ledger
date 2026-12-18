@@ -1,0 +1,394 @@
+name: Infra
+
+on:
+  pull_request:
+    paths:
+      - 'infra/**'
+
+# Least privilege. Only the plan job opts into id-token and pull-requests access.
+permissions:
+  contents: read
+
+# Superseded pull-request runs for the same ref are cancelled.
+concurrency:
+  group: infra-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  TERRAFORM_VERSION: "1.17.3"
+  PYTHON_VERSION: "3.12"
+  CHECKOV_VERSION: "3.4.15"
+
+jobs:
+  fmt:
+    name: fmt (terraform fmt)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+          terraform_wrapper: false
+
+      - name: Check Terraform formatting
+        run: terraform fmt -check -recursive -diff infra
+
+  validate:
+    name: validate (terraform validate)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+          terraform_wrapper: false
+
+      - name: Validate bootstrap stack
+        working-directory: infra/bootstrap
+        run: |
+          terraform init -backend=false -input=false -no-color
+          terraform validate -no-color
+
+      - name: Validate production stack
+        working-directory: infra/envs/prod
+        run: |
+          terraform init -backend=false -input=false -no-color
+          terraform validate -no-color
+
+  checkov:
+    name: checkov (terraform)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install Checkov
+        run: python -m pip install --disable-pip-version-check "checkov==${CHECKOV_VERSION}"
+
+      - name: Scan Terraform with Checkov
+        run: checkov -d infra --config-file infra/.checkov.yaml --compact
+
+  plan:
+    name: plan (terraform plan)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+      pull-requests: write
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+      AWS_PLAN_ROLE_ARN: ${{ vars.AWS_PLAN_ROLE_ARN }}
+      PLAN_COMMENT_MARKER: "<!-- kasuwa-terraform-plan -->"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+          terraform_wrapper: false
+
+      - name: Prepare plan inputs
+        id: prepare
+        shell: bash
+        env:
+          STATE_BUCKET_OVERRIDE: ${{ vars.TF_STATE_BUCKET_NAME }}
+          BACKUPS_BUCKET_OVERRIDE: ${{ vars.TF_BACKUPS_BUCKET_NAME }}
+          DOMAIN_NAME: ${{ vars.DOMAIN }}
+        run: |
+          set -euo pipefail
+
+          skip() {
+            echo "run_plan=false" >> "$GITHUB_OUTPUT"
+            printf '%s\n' "$1" > "$RUNNER_TEMP/plan-skip-reason.txt"
+            echo "::notice::Terraform plan skipped: $1"
+          }
+
+          if [[ -z "${AWS_PLAN_ROLE_ARN:-}" ]]; then
+            skip "repository variable AWS_PLAN_ROLE_ARN is not set"
+            exit 0
+          fi
+
+          if [[ ! "$AWS_PLAN_ROLE_ARN" =~ ^arn:aws:iam::([0-9]{12}):role/[A-Za-z0-9+=,.@_/-]+$ ]]; then
+            skip "repository variable AWS_PLAN_ROLE_ARN is not a valid IAM role ARN"
+            exit 0
+          fi
+          account_id="${BASH_REMATCH[1]}"
+
+          if [[ ! "${AWS_REGION:-}" =~ ^[a-z0-9-]+$ ]]; then
+            skip "AWS_REGION is empty or invalid"
+            exit 0
+          fi
+
+          # infra/bootstrap names its buckets deterministically from the account ID.
+          state_bucket="${STATE_BUCKET_OVERRIDE:-kasuwa-ledger-tfstate-${account_id}}"
+          backups_bucket="${BACKUPS_BUCKET_OVERRIDE:-kasuwa-ledger-backups-${account_id}}"
+          bucket_re='^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$'
+          if [[ ! "$state_bucket" =~ $bucket_re ]]; then
+            skip "state bucket name is not a valid S3 bucket name"
+            exit 0
+          fi
+          if [[ ! "$backups_bucket" =~ $bucket_re ]]; then
+            skip "backups bucket name is not a valid S3 bucket name"
+            exit 0
+          fi
+
+          if [[ -z "${DOMAIN_NAME:-}" ]]; then
+            skip "repository variable DOMAIN is not set (needed for domain_name)"
+            exit 0
+          fi
+          if [[ ! "$DOMAIN_NAME" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.duckdns\.org$ ]]; then
+            skip "repository variable DOMAIN must be a lowercase *.duckdns.org name"
+            exit 0
+          fi
+
+          {
+            echo "run_plan=true"
+            echo "state_bucket=$state_bucket"
+            echo "backups_bucket=$backups_bucket"
+            echo "domain_name=$DOMAIN_NAME"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Configure AWS credentials (OIDC)
+        id: aws
+        if: steps.prepare.outputs.run_plan == 'true'
+        continue-on-error: true
+        uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
+        with:
+          role-to-assume: ${{ vars.AWS_PLAN_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Terraform plan
+        id: plan
+        if: steps.prepare.outputs.run_plan == 'true' && steps.aws.outcome == 'success'
+        shell: bash
+        env:
+          TF_IN_AUTOMATION: "1"
+          TF_INPUT: "0"
+          TF_VAR_aws_region: ${{ env.AWS_REGION }}
+          TF_VAR_backups_bucket_name: ${{ steps.prepare.outputs.backups_bucket }}
+          TF_VAR_domain_name: ${{ steps.prepare.outputs.domain_name }}
+        run: |
+          set -euo pipefail
+
+          details_file="$RUNNER_TEMP/plan-details.txt"
+          skip_reason_file="$RUNNER_TEMP/plan-skip-reason.txt"
+          init_log="$RUNNER_TEMP/terraform-init.log"
+          plan_log="$RUNNER_TEMP/terraform-plan.log"
+          state_bucket="${{ steps.prepare.outputs.state_bucket }}"
+          : > "$details_file"
+
+          # Before bootstrap has been applied the state bucket does not exist yet; skip
+          # cleanly instead of failing on an expected prerequisite.
+          if ! head_error="$(aws s3api head-bucket --bucket "$state_bucket" --region "$AWS_REGION" 2>&1)"; then
+            case "$head_error" in
+              *404*|*403*|*NoSuchBucket*|*Forbidden*|*"Not Found"*)
+                {
+                  printf "state backend bucket \`%s\` is not initialised or not accessible" "$state_bucket"
+                  printf ' (run "infra/bootstrap" first)'
+                } > "$skip_reason_file"
+                echo "result=skipped" >> "$GITHUB_OUTPUT"
+                echo "::notice::Terraform plan skipped: $(cat "$skip_reason_file")"
+                exit 0
+                ;;
+              *)
+                {
+                  printf "Unable to check state backend bucket \`%s\`:\n\n" "$state_bucket"
+                  printf '%s\n' "$head_error"
+                } > "$details_file"
+                echo "result=failed" >> "$GITHUB_OUTPUT"
+                echo "::error::Unable to access the Terraform state backend bucket"
+                exit 0
+                ;;
+            esac
+          fi
+
+          set +e
+          terraform -chdir=infra/envs/prod init \
+            -reconfigure \
+            -input=false \
+            -no-color \
+            -backend-config="bucket=${state_bucket}" \
+            -backend-config="region=${AWS_REGION}" 2>&1 | tee "$init_log"
+          init_status=${PIPESTATUS[0]}
+          set -e
+
+          if (( init_status != 0 )); then
+            cp "$init_log" "$details_file"
+            echo "result=failed" >> "$GITHUB_OUTPUT"
+            echo "::error::terraform init failed"
+            exit 0
+          fi
+
+          set +e
+          terraform -chdir=infra/envs/prod plan \
+            -input=false \
+            -no-color \
+            -lock-timeout=120s 2>&1 | tee "$plan_log"
+          plan_status=${PIPESTATUS[0]}
+          set -e
+
+          cp "$plan_log" "$details_file"
+          if (( plan_status == 0 )); then
+            echo "result=success" >> "$GITHUB_OUTPUT"
+          else
+            echo "result=failed" >> "$GITHUB_OUTPUT"
+            echo "::error::terraform plan failed"
+          fi
+
+      - name: Post or update plan comment
+        if: always()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PREPARE_OUTCOME: ${{ steps.prepare.outcome }}
+          RUN_PLAN: ${{ steps.prepare.outputs.run_plan }}
+          AWS_OUTCOME: ${{ steps.aws.outcome }}
+          PLAN_RESULT: ${{ steps.plan.outputs.result }}
+        run: |
+          set -euo pipefail
+
+          if [[ ! "${PR_NUMBER:-}" =~ ^[0-9]+$ ]]; then
+            echo "::error::pull request number is missing or invalid"
+            exit 1
+          fi
+
+          body_file="$RUNNER_TEMP/plan-comment.md"
+          details_file="$RUNNER_TEMP/plan-details.txt"
+          skip_reason_file="$RUNNER_TEMP/plan-skip-reason.txt"
+          run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          max_output_bytes=55000
+
+          first_line() {
+            if [[ -f "$1" ]]; then
+              head -n 1 "$1"
+            else
+              printf '%s' "$2"
+            fi
+          }
+
+          append_details() {
+            if [[ -f "$details_file" ]]; then
+              head -c "$max_output_bytes" "$details_file" || true
+            else
+              printf 'No output was captured; see the workflow run.\n'
+            fi
+          }
+
+          {
+            printf '%s\n' "$PLAN_COMMENT_MARKER"
+            printf "## Terraform plan (\`infra/envs/prod\`)\n\n"
+            if [[ "${PREPARE_OUTCOME:-}" != "success" ]]; then
+              printf 'Terraform plan could not start because the prerequisite check failed. See the [workflow run](%s).\n' "$run_url"
+            elif [[ "${RUN_PLAN:-}" != "true" ]]; then
+              printf 'Terraform plan skipped: %s.\n\n' "$(first_line "$skip_reason_file" 'plan prerequisites are not configured')"
+              printf "Static checks (\`fmt\`, \`validate\`, \`checkov\`) still run in this workflow. Configure the repository variables documented in \`docs/branch-protection.md\` to enable the plan.\n\n"
+              printf '[Workflow run](%s)\n' "$run_url"
+            elif [[ "${AWS_OUTCOME:-}" != "success" ]]; then
+              printf 'Terraform plan could not run because AWS OIDC credentials were not configured. See the [workflow run](%s).\n' "$run_url"
+            elif [[ "${PLAN_RESULT:-}" == "skipped" ]]; then
+              printf 'Terraform plan skipped: %s.\n\n' "$(first_line "$skip_reason_file" 'the state backend is not initialised')"
+              printf "This workflow never applies changes. Static checks (\`fmt\`, \`validate\`, \`checkov\`) still run independently.\n\n"
+              printf '[Workflow run](%s)\n' "$run_url"
+            elif [[ "${PLAN_RESULT:-}" == "success" ]]; then
+              printf "Terraform plan completed for commit \`%s\`. This workflow is plan-only; changes are applied locally.\n\n" "$GITHUB_SHA"
+              printf '<details>\n<summary>Terraform plan output</summary>\n\n````text\n'
+              append_details
+              printf '\n````\n</details>\n\n'
+              printf '[Workflow run](%s)\n' "$run_url"
+            else
+              printf "Terraform plan failed for commit \`%s\`. No changes were applied.\n\n" "$GITHUB_SHA"
+              printf '<details>\n<summary>Terraform init/plan output</summary>\n\n````text\n'
+              append_details
+              printf '\n````\n</details>\n\n'
+              printf '[Workflow run](%s)\n' "$run_url"
+            fi
+          } > "$body_file"
+
+          # Reuse this workflow's existing comment instead of adding one per run.
+          existing_id=""
+          page=1
+          while :; do
+            page_json="$(gh api "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments?per_page=100&page=${page}")"
+            page_count="$(jq 'length' <<< "$page_json")"
+            existing_id="$(jq -r --arg marker "$PLAN_COMMENT_MARKER" \
+              '[.[] | select((.body // "") | contains($marker))][0].id // empty' <<< "$page_json")"
+            if [[ -n "$existing_id" ]] || (( page_count < 100 )); then
+              break
+            fi
+            page=$((page + 1))
+          done
+
+          payload_file="$RUNNER_TEMP/plan-comment.json"
+          jq -n --rawfile body "$body_file" '{body: $body}' > "$payload_file"
+
+          if [[ -n "$existing_id" ]]; then
+            if [[ ! "$existing_id" =~ ^[0-9]+$ ]]; then
+              echo "::error::unexpected comment id from GitHub API"
+              exit 1
+            fi
+            gh api --method PATCH \
+              "repos/${GITHUB_REPOSITORY}/issues/comments/${existing_id}" \
+              --input "$payload_file" >/dev/null
+            echo "Updated existing plan comment ${existing_id}"
+          else
+            gh api --method POST \
+              "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments" \
+              --input "$payload_file" >/dev/null
+            echo "Created plan comment"
+          fi
+
+      - name: Enforce plan result
+        if: always()
+        shell: bash
+        env:
+          PREPARE_OUTCOME: ${{ steps.prepare.outcome }}
+          RUN_PLAN: ${{ steps.prepare.outputs.run_plan }}
+          AWS_OUTCOME: ${{ steps.aws.outcome }}
+          PLAN_RESULT: ${{ steps.plan.outputs.result }}
+        run: |
+          set -euo pipefail
+
+          if [[ "${PREPARE_OUTCOME:-}" != "success" ]]; then
+            echo "::error::Terraform plan prerequisite check failed"
+            exit 1
+          fi
+          if [[ "${RUN_PLAN:-}" != "true" ]]; then
+            echo "Terraform plan skipped; static jobs are independent and still reported."
+            exit 0
+          fi
+          if [[ "${AWS_OUTCOME:-}" != "success" ]]; then
+            echo "::error::AWS OIDC credentials could not be configured"
+            exit 1
+          fi
+          if [[ "${PLAN_RESULT:-}" == "success" || "${PLAN_RESULT:-}" == "skipped" ]]; then
+            exit 0
+          fi
+
+          echo "::error::Terraform plan failed"
+          exit 1

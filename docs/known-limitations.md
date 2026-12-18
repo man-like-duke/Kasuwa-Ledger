@@ -277,6 +277,19 @@ whose PR workflow assumes the role can therefore modify state. Protection relies
 write access, branch protection, and reviewing plan output before merge; the trust subject is the
 exact `pull_request` string requested for this project.
 
+### Terraform apply stays local; CI is plan-only
+`.github/workflows/infra.yml` runs `fmt`, `validate`, Checkov and a `terraform plan` for
+`infra/envs/prod` on pull requests touching `infra/**`, and posts the plan to the pull request.
+It has no apply job. Automating apply would require a role with near-admin IAM rights over every
+resource the stacks manage (VPC, security groups, EC2, IAM instance profiles/policies, S3 and,
+through bootstrap, budgets and OIDC), and would let a pull request mutate production without a
+human at the keyboard. The plan role is deliberately limited to broad read-only access plus
+state-bucket locking, and `terraform apply` remains a local operator action using the operator's
+own credentials. The trade-off is that CI cannot detect post-merge drift or prove that an
+approved plan was applied, and the plan job skips with a comment when `AWS_PLAN_ROLE_ARN`, the
+required variables or the state backend are not configured yet; the independent `fmt`,
+`validate` and `checkov` jobs still run and report in that case.
+
 ### Command status reads need `Resource: "*"`
 `ssm:GetCommandInvocation`, `ssm:ListCommandInvocations` and `ec2:DescribeInstances` have no IAM
 resource-level permissions, so the deploy policy uses `Resource: "*"`. `GetCommandInvocation`

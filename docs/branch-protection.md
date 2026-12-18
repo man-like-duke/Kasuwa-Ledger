@@ -93,9 +93,9 @@ and `deploy/.env` is excluded by `app/Dockerfile.dockerignore`, so no credential
 ## Add repository variables
 
 `ci.yml` needs **no** repository variables: it uses the automatic `GITHUB_TOKEN` and
-`github.*` context. The deploy and backup-verification workflows read the variables below;
-the host compose stack gets its runtime values from SSM Parameter Store, not GitHub variables.
-Add all four as repository variables before enabling deploys.
+`github.*` context. The deploy, backup-verification and infrastructure workflows read the
+variables below; the host compose stack gets its runtime values from SSM Parameter Store, not
+GitHub variables. Add the required variables before enabling those workflows.
 
 1. Open the repository → **Settings** → **Secrets and variables** → **Actions**.
 2. Select the **Variables** tab (not **Secrets**).
@@ -103,10 +103,18 @@ Add all four as repository variables before enabling deploys.
 
    | Variable | Example value | Consumed by |
    |---|---|---|
-   | `DEPLOY_ENABLED` | `true` or `false` | gate for both workflows; set `false` while production is destroyed |
-   | `AWS_DEPLOY_ROLE_ARN` | `arn:aws:iam::123456789012:role/kasuwa-deploy` | OIDC role assumed by both workflows; the ARN is an identifier, not a credential |
-   | `AWS_REGION` | `eu-west-1` | region for OIDC, EC2 discovery and SSM calls |
-   | `DOMAIN` | `kasuwa-ledger.duckdns.org` | runner smoke test URL (`https://$DOMAIN`) |
+   | `DEPLOY_ENABLED` | `true` or `false` | gate for deploy and backup-verify; set `false` while production is destroyed |
+   | `AWS_DEPLOY_ROLE_ARN` | `arn:aws:iam::123456789012:role/kasuwa-deploy` | OIDC role assumed by deploy and backup-verify; the ARN is an identifier, not a credential |
+   | `AWS_PLAN_ROLE_ARN` | `arn:aws:iam::123456789012:role/kasuwa-plan` | OIDC role assumed by `infra.yml` for pull-request plans; plan is skipped until this is set |
+   | `AWS_REGION` | `us-east-1` | region for OIDC, EC2 discovery, SSM calls and the Terraform plan (defaults to `us-east-1` for `infra.yml`) |
+   | `DOMAIN` | `kasuwa-ledger.duckdns.org` | runner smoke test URL (`https://$DOMAIN`) and the production Terraform `domain_name` |
+   | `TF_STATE_BUCKET_NAME` | `kasuwa-ledger-tfstate-123456789012` | optional: overrides the default Terraform state bucket name derived from the account ID |
+   | `TF_BACKUPS_BUCKET_NAME` | `kasuwa-ledger-backups-123456789012` | optional: overrides the default backups bucket name derived from the account ID |
+
+   For the plan workflow the state and backups bucket names default to the deterministic
+   `kasuwa-ledger-*-<account-id>` names created by `infra/bootstrap`; set the two optional
+   bucket overrides only if bootstrap was applied with a different `bucket_prefix` or account
+   layout.
 
    Also create the GitHub `production` environment with required reviewers; the
    `kasuwa-deploy` role trusts only the `environment:production` OIDC subject.
@@ -116,6 +124,11 @@ Add all four as repository variables before enabling deploys.
    belongs to an organization. Add it under the **Secrets** tab for an org repo; personal
    accounts do not need it.
 6. AWS access uses OIDC: store no `AWS_ACCESS_KEY_ID` or `AWS_SECRET_ACCESS_KEY` anywhere.
+
+`infra.yml` posts or updates one pull-request comment per PR using the automatic
+`GITHUB_TOKEN`; it needs `pull-requests: write` only on the `plan` job. The workflow never
+applies Terraform changes. Until `AWS_PLAN_ROLE_ARN`, `DOMAIN` and the state backend exist, the
+plan job posts a skip comment and the `fmt`, `validate` and `checkov` jobs still run.
 
 ## Notes
 
