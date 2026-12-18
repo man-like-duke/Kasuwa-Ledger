@@ -4,6 +4,21 @@ Sales, stock and customer-debt ledger for small shops — the application half o
 portfolio project. The app is intentionally small; the platform around it (Terraform, OIDC,
 SSM-based deploys, monitoring) is the focus.
 
+## Pitch
+
+Kasuwa Ledger is a single-shop **sales, stock and customer-debt ledger** with the discipline of a
+real production system wrapped around it. A FastAPI + PostgreSQL app records multi-line sales in
+one transaction — stock is decremented under a row lock, overselling is rejected, and a sale with
+an unpaid balance must name a customer, whose debt can never go negative.
+
+The point of the project is the platform, not the app. Every change flows through a gated GitHub
+Actions pipeline (secrets scan, lint, unit tests, SAST, dependency audit, image scan, Terraform
+`fmt`/`validate`/Checkov and a plan-only `terraform plan`), deploys to AWS **without a single
+long-lived credential** (GitHub OIDC → IAM → SSM Run Command), rolls back automatically when a
+release fails its smoke test, backs up the database to a versioned S3 bucket and proves those
+backups restore. It costs about a cent and a half an hour while it is up, and can be torn down to
+nothing but two S3 buckets.
+
 ## What it does
 
 - Catalogue products with SKU, price and stock.
@@ -14,6 +29,58 @@ SSM-based deploys, monitoring) is the focus.
 - Daily report (revenue, cash collected, items sold, outstanding debt) and CSV export.
 - Operational endpoints: `/health`, `/ready`, `/metrics`.
 - Plain HTML/JS UI served from `/` — no build step.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    subgraph GH["GitHub"]
+        SRC["Source + PRs"] --> CI["CI: gitleaks · ruff+pytest · semgrep · pip-audit · hadolint · trivy"]
+        CI --> GHCR["GHCR image sha-<commit>"]
+        CI --> DEPLOY["Deploy workflow (OIDC)"]
+        INFRA["Infra workflow: fmt · validate · checkov · plan"] --> SRC
+    end
+
+    subgraph AWS["AWS account (single region)"]
+        OIDC["IAM OIDC roles:<br/>kasuwa-plan / kasuwa-deploy"]
+        SSM["SSM Parameter Store<br/>/kasuwa/* (SecureString)"]
+        S3S[("S3 state bucket<br/>versioned")]
+        S3B[("S3 backups bucket<br/>14-day lifecycle")]
+        BUD["AWS Budget (alert only)"]
+        VPC["VPC · public subnet · IGW"]
+        SG["Security group: 80/443 only"]
+        EC2["EC2 t3.micro<br/>IMDSv2 · SSM agent"]
+    end
+
+    DEPLOY -->|"SSM Run Command"| EC2
+    OIDC --> DEPLOY
+    OIDC --> INFRA
+    EC2 --> SSM
+    EC2 --> S3B
+    S3S -.->|"Terraform state"| INFRA
+
+    subgraph HOST["Instance (Ubuntu 24.04)"]
+        NGINX["Nginx :80/:443 TLS + rate limit"]
+        API["api container :8000 (loopback)"]
+        DB[("Postgres container")]
+        MON["Prometheus · Grafana · node-exporter (loopback)"]
+        BKP["systemd backup timer (02:00 UTC)"]
+    end
+
+    NGINX --> API
+    API --> DB
+    NGINX -->|"/metrics deny all"| MON
+    MON --> API
+    BKP --> DB
+    BKP --> S3B
+    DU["DuckDNS → dynamic public IPv4"] --> NGINX
+
+    OPS["Operator"] -->|"SSM Session Manager"| EC2
+```
+
+Everything that is reachable from the internet is **Nginx on 80/443**. The API (`127.0.0.1:8000`),
+Grafana (`127.0.0.1:3000`), Prometheus and Postgres are loopback/compose-network only. See
+`docs/architecture.md` for the full component-by-component walk-through.
 
 ## Quick start
 
@@ -144,6 +211,31 @@ docker buildx imagetools inspect python:3.12-slim --format '{{json .Manifest}}'
 # then set the ARG in app/Dockerfile to python:3.12-slim@sha256:<digest>
 ```
 
+## Pipeline and gates
+
+Four workflows sit on top of a protected `main` branch (see `docs/branch-protection.md`). PRs
+cannot merge until the required checks pass, and production changes only leave `main` through the
+gated deploy path.
+
+| Workflow | Trigger | What it does | Gate |
+|---|---|---|---|
+| `CI` (`.github/workflows/ci.yml`) | every PR + push to `main` | `secrets` (gitleaks), `lint-test` (ruff + pytest), `sast` (semgrep), `sca` (pip-audit), `dockerfile-lint` (hadolint), `build-scan` (trivy), `publish` (GHCR, `main` only) | six checks required on PR; merge blocked until green |
+| `Infra` (`.github/workflows/infra.yml`) | PR touching `infra/**` | `fmt` (`terraform fmt -check`), `validate` (`init -backend=false`), `checkov`, `plan` (plan-only `terraform plan` for `infra/envs/prod`) | plan comment on PR; no apply job exists |
+| `Deploy` (`.github/workflows/deploy.yml`) | CI push to `main` succeeded, or manual `workflow_dispatch` | OIDC → discover instance → SSM `deploy.sh` → smoke test → auto-rollback on failure | `DEPLOY_ENABLED == 'true'` + `production` environment reviewers |
+| `Backup verify` (`.github/workflows/backup-verify.yml`) | manual `workflow_dispatch` | run `restore-test.sh` on the instance over SSM | `DEPLOY_ENABLED == 'true'` + `production` environment |
+
+Gate properties that apply across the board:
+
+- **Actions are pinned by commit SHA**, never by tag (Dependabot keeps the pins current).
+- **Least-privilege permissions**: every workflow defaults to `contents: read`; only `publish`
+  adds `packages: write` (+`id-token: write` for provenance), only `Deploy`/`Backup verify` add
+  `id-token: write`, only `Infra`'s `plan` job adds `pull-requests: write`.
+- **AWS access is OIDC only** — no `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY` anywhere. The
+  `kasuwa-deploy` role is trusted only by the `production` GitHub environment; the `kasuwa-plan`
+  role only by the `pull_request` subject.
+- **Nothing is applied by CI.** `terraform apply` is a local operator action; CI can only plan
+  (see `docs/known-limitations.md`).
+
 ## Configuration
 
 | Variable | Default | Purpose |
@@ -200,6 +292,136 @@ from the catalogue server-side, so a client cannot dictate the price it pays.
 - `paid_amount < total` requires `customer_id` — again both API and database.
 - `balance = sum(total - paid_amount) - sum(debt_payments)`.
 - Payments cannot exceed the balance, so balances never go negative.
+
+## Security controls
+
+The controls are layered; the deliberate gaps are recorded in `docs/known-limitations.md`.
+
+| Layer | Controls |
+|---|---|
+| Identity & access | GitHub OIDC → least-privilege IAM roles (no long-lived AWS keys); instance role is SSM-core plus `/kasuwa/*` parameter reads and backups-bucket read/write; deploy role can `ssm:SendCommand` only on instances tagged `Project=kasuwa-ledger` |
+| Secrets | runtime secrets live in SSM Parameter Store `/kasuwa/` (SecureString), materialised to `/opt/kasuwa/.env` (mode `0600`) at deploy time and never printed or committed |
+| Network | no SSH anywhere (Session Manager only); security group allows only TCP 80/443 ingress; IMDSv2 required on the instance |
+| Edge (host Nginx) | TLS 1.2/1.3 with HSTS, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`; `/metrics` is `deny all`; rate limit on mutating requests |
+| Containers | non-root UID 10001 for the API, `read_only: true`, `cap_drop: ALL`, `no-new-privileges`, per-service `mem_limit`, loopback-only published ports (`127.0.0.1:8000`, `127.0.0.1:3000`) |
+| Data | S3 buckets are private, versioned, SSE-S3, ACL-disabled, with public-access blocks and a deny-insecure-transport policy; backups expire after 14 days |
+| Supply chain | gitleaks (secrets), semgrep (SAST rules), pip-audit (SCA), trivy (image HIGH/CRITICAL), hadolint (Dockerfile), Checkov (Terraform), signed provenance on the published image |
+
+The application itself is deliberately **unauthenticated** (no login, CSRF or rate limiting in the
+API) — it is a demo ledger that is destroyed between sessions. Those and every other accepted gap
+are itemised in `docs/known-limitations.md`.
+
+## Cost
+
+Honest numbers for the production stack as configured (`t3.micro`, one 16 GiB gp3 root volume, one
+public IPv4 address, `us-east-1`). Prices move; treat these as order-of-magnitude.
+
+| Resource | ~Rate | Notes |
+|---|---|---|
+| EC2 `t3.micro` (Linux on-demand) | ~$0.0104/hr | ~$7.56/month if left on all month |
+| Public IPv4 address | ~$0.005/hr | required (no NAT/EIP alternative); ~$3.65/month |
+| Root EBS `gp3` 16 GiB | ~$1.28/month | 3000 IOPS / 125 MB/s baseline included |
+| S3 (2 buckets + versioned state/backups) | <$0.05/month | backups expire after 14 days |
+| Budget + IAM + OIDC + IGW/route | free | budget alerts are free |
+
+**Steady state ≈ $0.015/hr**, so a typical 4-hour review session costs **≈ $0.06** and a full
+24-hour day **≈ $0.37**. Leaving it on all month is **≈ $12.50**.
+
+How cost is kept low:
+
+- One `t3.micro`, one AZ, one public subnet, **no NAT gateway**, **no Elastic IP**, **no load
+  balancer**, **no extra EBS volumes** — the only billable compute/storage is the instance, its
+  root volume and its public IPv4.
+- The stack is **destroyed between sessions** (see `docs/decisions/0004-ephemeral-prod.md`); the
+  monthly budget alarm warns at 80% actual / 100% forecast but does **not** cap spending.
+- Containers are memory-capped to fit 1 GB and logs are size-capped.
+
+**What remains after `terraform destroy`:** only the bootstrap layer — the **state bucket** and the
+**backups bucket** (both `prevent_destroy`, so destroy refuses to remove them), the **budget**,
+the **GitHub OIDC provider** and the two **IAM roles**. Buckets and roles are free; the only
+ongoing cost is a few cents of S3 storage and the (free) budget alarm. The instance, its root
+volume, the public IPv4, all Docker volumes, certificates and any running processes disappear.
+Teardown and the "nothing billable remains" checklist live in `TEARDOWN.md`.
+
+## Break it on purpose
+
+Four demos prove the safety machinery actually fires. Each has a clean-up step.
+
+### 1. A leaked secret is blocked by gitleaks
+
+```bash
+git checkout -b demo/leak
+echo 'AWS_SECRET_ACCESS_KEY = "AKIAIOSFODNN7EXAMPLE"' > leaked.txt   # obviously fake
+git add leaked.txt && git commit -m "demo: leak a secret"
+git push -u origin demo/leak
+# open a PR — the `secrets (gitleaks)` check fails and merge is blocked
+git checkout main && git branch -D demo/leak   # delete the branch; the secret never reaches main
+```
+
+### 2. A broken release is rolled back automatically
+
+```bash
+# On the instance (or via the deploy/.env before pushing a demo commit):
+#   set BREAK_RELEASE=true  → /ready returns 500, /health stays 200
+# Push to main, then:
+#   Actions → Deploy → Run workflow → tag sha-<40hex>
+# The smoke test fails on /ready, the Rollback job redeploys the previous tag,
+# and the workflow stays red on purpose.
+```
+
+The `deploy.sh` script records `/opt/kasuwa/.previous_tag` before each deploy; `rollback.sh`
+checks out that commit and redeploys it. Rollback is only safe while migrations are backward
+compatible (documented in `docs/known-limitations.md`).
+
+### 3. Alert drill (KasuwaApiDown)
+
+```bash
+make drill   # stops api, waits for KasuwaApiDown to fire, restarts api, waits for resolve
+```
+
+The script talks to Prometheus through the compose network (Prometheus publishes no port).
+
+### 4. Restore test
+
+```bash
+# local, no AWS: prove the latest dump restores with matching row counts
+# (full procedure in docs/backup-restore.md)
+BACKUP_TARGET=local BACKUP_DIR="$PWD/backups" bash deploy/scripts/restore-test.sh
+```
+
+On the instance the same script runs over SSM via the manual `Backup verify` workflow.
+
+## Reproduce it
+
+From an empty AWS account to a live, monitored ledger:
+
+1. **Bootstrap once** — `infra/bootstrap` (local state): state + backups buckets, budget, OIDC
+   roles. Copy `terraform.tfvars.example` → `terraform.tfvars`, `terraform init && apply`.
+2. **Create the SSM parameters** by hand under `/kasuwa/`: `db_password`, `secret_key`,
+   `duckdns_token` (SecureStrings), plus optional `domain`, `grafana_admin_password`, etc.
+3. **Apply production** — `infra/envs/prod`: fill `backend.tf` placeholders and
+   `terraform.tfvars` (`backups_bucket_name`, `domain_name`), then `init && apply`.
+4. **Set repository variables** (`docs/branch-protection.md`): `DEPLOY_ENABLED=false` initially,
+   `AWS_DEPLOY_ROLE_ARN`, `AWS_PLAN_ROLE_ARN`, `AWS_REGION`, `DOMAIN`; create the `production`
+   GitHub environment with reviewers.
+5. **Deploy** — push to `main` (CI publishes `sha-<commit>` to GHCR), set `DEPLOY_ENABLED=true`,
+   run the `Deploy` workflow (`workflow_dispatch` with the `sha-<40hex>` tag).
+6. **Enable HTTPS** — one SSM session: `sudo bash /opt/kasuwa/repo/deploy/scripts/setup-https.sh`
+   (staging first, then `CERTBOT_STAGING=false` for production).
+7. **Verify** — `smoke-test.sh` (runs in the deploy workflow), `make drill`, `Backup verify`
+   workflow, Grafana over SSM port-forward.
+8. **Tear down** — follow `TEARDOWN.md` and leave only the two bootstrap buckets.
+
+## Known limitations
+
+Every deliberate security/reliability trade-off is recorded with its reasoning in
+`docs/known-limitations.md`. The headline items: the API has **no authentication**, **no CSRF
+protection** and **no rate limiting**; `/metrics` is unauthenticated (loopback only); there is
+**one uvicorn worker** to fit the 160 MB container limit; the **base image is not digest-pinned
+yet**; there is **no Alertmanager**; backups are **plain SQL over SSE-S3** and the restore test
+compares **row counts, not contents**; the plan role has **account-wide `ReadOnlyAccess`** and the
+state bucket is writable by it; and CI **cannot apply Terraform** (apply needs near-admin IAM and
+stays a local operator action).
 
 ## Tests and linting
 
