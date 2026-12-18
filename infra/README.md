@@ -127,14 +127,15 @@ Outputs:
   from `domain_name`. A systemd timer runs it once at boot (`OnBootSec=0`) and then every five
   minutes (`OnUnitActiveSec=5min`). The token is not written to disk or command-line arguments;
   the first run may fail before SSM registration finishes and the timer retries.
-- **Wait for DNS**: `deploy/scripts/wait-for-dns.sh` does not exist in the repository, so the
-  behavior is installed inline as `/usr/local/bin/kasuwa-wait-for-dns`. It reads the instance
-  public IPv4 via IMDSv2 and polls `getent ahostsv4` until the DuckDNS name matches (300 second
-  default timeout). Cloud-init does **not** run it; the first deploy should call it before
-  requesting certificates.
+- **Wait for DNS**: cloud-init installs an inline helper as `/usr/local/bin/kasuwa-wait-for-dns`
+  and the repository provides `deploy/scripts/wait-for-dns.sh` (used by `setup-https.sh`). Both
+  read the instance public IPv4 via IMDSv2 and poll `getent ahostsv4` until the domain matches
+  (300 second default timeout). Cloud-init does **not** run either helper; the first HTTPS
+  setup calls the repository script before requesting certificates.
 - **Nginx**: installed but stopped, disabled and its stock default site removed after package
-  installation. The first deploy configures the real vhost, TLS and enables nginx, so no
-  default welcome page is served in the meantime.
+  installation. `deploy/scripts/deploy.sh` renders and installs the HTTP or HTTPS template
+  (depending on whether a certificate exists) and enables nginx; `setup-https.sh` obtains the
+  certificate and switches to HTTPS. No default welcome page is served in the meantime.
 - **Unattended upgrades**: writes `/etc/apt/apt.conf.d/20auto-upgrades` and enables
   `unattended-upgrades.service`, `apt-daily.timer` and `apt-daily-upgrade.timer`. No automatic
   reboot is configured.
