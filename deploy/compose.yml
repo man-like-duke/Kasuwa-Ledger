@@ -78,9 +78,6 @@ services:
       - ${KASUWA_ENV_FILE:-.env}
     environment:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:?}:${POSTGRES_PASSWORD:?}@db:5432/${POSTGRES_DB:?}
-      # DEMO ONLY (reverted in the next PR): force /ready to return 500 while /health
-      # stays 200, so the smoke test fails and the deploy workflow auto-rolls back.
-      BREAK_RELEASE: "true"
     ports:
       # Loopback only: host Nginx is the single public entry point.
       - "127.0.0.1:8000:8000"
