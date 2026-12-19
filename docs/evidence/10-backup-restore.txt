@@ -1,0 +1,51 @@
+﻿# Kasuwa Ledger - Phase G: seed, backup, restore test
+Captured: 12/18/2026 19:00:13.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+Instance: i-095afdde8cd4ee61a (over SSM)
+
+=== STATUS: Success ===
+
+=== seed ===
+{"ts": "2026-12-18T17:59:22.064906+00:00", "level": "INFO", "logger": "app.seed", "message": "seed complete", "event": "seed.complete", "status": "products=5 customers=3"}
+=== row counts (live db) ===
+products=5
+customers=3
+sales=0
+sale_items=0
+=== backup via systemd unit (s3) ===
+systemctl start kasuwa-backup.service: success
+Result=success
+ExecMainStatus=0
+Dec 18 17:59:22 systemd[1]: Starting kasuwa-backup.service - Kasuwa Ledger PostgreSQL backup...
+Dec 18 17:59:22 backup.sh[32973]: 2026-12-18T17:59:22Z [backup] dumping kasuwa from compose service db
+Dec 18 17:59:23 backup.sh[32973]: 2026-12-18T17:59:23Z [backup] uploading s3://kasuwa-ledger-backups-<ACCOUNT_ID>/kasuwa-20261218T175922Z.sql.gz with SSE AES256
+Dec 18 17:59:25 backup.sh[32973]: 2026-12-18T17:59:25Z [backup] backup succeeded: s3://kasuwa-ledger-backups-<ACCOUNT_ID>/kasuwa-20261218T175922Z.sql.gz (2123 bytes)
+Dec 18 17:59:25 backup.sh[32973]: 2026-12-18T17:59:25Z [backup] success metric updated: /var/lib/node_exporter/textfile_collector/kasuwa_backup.prom
+Dec 18 17:59:25 systemd[1]: kasuwa-backup.service: Deactivated successfully.
+Dec 18 17:59:25 systemd[1]: Finished kasuwa-backup.service - Kasuwa Ledger PostgreSQL backup.
+Dec 18 17:59:25 systemd[1]: kasuwa-backup.service: Consumed 2.047s CPU time.
+=== success metric file ===
+# HELP kasuwa_backup_last_success_timestamp_seconds Unix time of the last successful backup.
+# TYPE kasuwa_backup_last_success_timestamp_seconds gauge
+kasuwa_backup_last_success_timestamp_seconds 1797616765
+=== S3 objects in backups bucket ===
+2026-12-18 17:59:25       2123 kasuwa-20261218T175922Z.sql.gz
+=== restore test (latest S3 dump -> throwaway postgres, row counts compared) ===
+2026-12-18T17:59:27Z [restore-test] latest S3 object: s3://kasuwa-ledger-backups-<ACCOUNT_ID>/kasuwa-20261218T175922Z.sql.gz
+2026-12-18T17:59:28Z [restore-test] starting throwaway postgres:16-alpine with a tmpfs data dir on a random port
+2026-12-18T17:59:31Z [restore-test] throwaway PostgreSQL ready (127.0.0.1:32768)
+2026-12-18T17:59:31Z [restore-test] restoring dump.sql.gz
+
+TABLE                                  LIVE     RESTORED  RESULT
+------------------------------ ------------ ------------  ------
+alembic_version                           1            1  PASS
+customers                                 3            3  PASS
+debt_payments                             0            0  PASS
+products                                  5            5  PASS
+sale_items                                0            0  PASS
+sales                                     0            0  PASS
+
+RESULT: PASS (6 tables match)
+=== restore test rc=0 ===
+=== done ===
+
+

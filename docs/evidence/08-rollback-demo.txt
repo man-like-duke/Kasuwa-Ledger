@@ -1,0 +1,62 @@
+# Kasuwa Ledger - Phase E: auto-rollback drill
+Run: Deploy #50351431169 (workflow_run after CI on main, merge of PR #15 demo/break-release)
+Release under test: sha-2e8bf9e9726635e97953487eeca35df1c54a544c (BREAK_RELEASE=true in compose)
+Previous tag (rollback target): sha-a847c69fa2bedb219a8e44e028499e3d346aa75d
+Workflow conclusion: FAILURE (by design - deployment was rolled back automatically)
+
+Result:
+1. deploy.sh succeeded for the broken release (/health stays 200, container healthy).
+2. Workflow smoke test failed: GET /ready -> HTTP 500 ("BREAK_RELEASE enabled").
+3. Roll back over SSM ran rollback.sh: checked out sha-a847c69 and redeployed it.
+4. Post-rollback smoke test: SMOKE TEST PASS (/health 200, /ready 200, CRUD ok).
+5. "Keep workflow failed after rollback" exited 1, so the run stays red on purpose.
+
+Instance state after the run:
+- running api image: ghcr.io/man-like-duke/kasuwa-ledger:sha-a847c69fa2bedb219a8e44e028499e3d346aa75d (healthy)
+- /opt/kasuwa/repo HEAD: a847c69fa2bedb219a8e44e028499e3d346aa75d
+- /opt/kasuwa/.previous_tag: sha-a847c69fa2bedb219a8e44e028499e3d346aa75d
+- HTTPS /health -> 200, /ready -> 200
+- deploy/compose.yml at checkout has no BREAK_RELEASE override
+
+deploy (production)	Resolve release commit	2026-12-18T17:39:51.7259413Z Resolved release sha-2e8bf9e9726635e97953487eeca35df1c54a544c (2e8bf9e9726635e97953487eeca35df1c54a544c)
+deploy (production)	Locate production instance	2026-12-18T17:39:58.0399098Z Found production instance i-095afdde8cd4ee61a
+deploy (production)	Deploy over SSM	2026-12-18T17:39:58.8958690Z Sent deploy command 4cd12566-9ca4-473d-aa1c-72dbdb013799 to i-095afdde8cd4ee61a for sha-2e8bf9e9726635e97953487eeca35df1c54a544c
+deploy (production)	Deploy over SSM	2026-12-18T17:40:22.4546405Z 2026-12-18T17:39:59Z [deploy] recorded previous tag sha-a847c69fa2bedb219a8e44e028499e3d346aa75d
+deploy (production)	Deploy over SSM	2026-12-18T17:40:22.4591078Z 2026-12-18T17:40:20Z [deploy] deploy succeeded: sha-2e8bf9e9726635e97953487eeca35df1c54a544c
+deploy (production)	Smoke test deployed service	2026-12-18T17:40:22.4757965Z [smoke-test] TLS certificate verification disabled (CURL_INSECURE=true)
+deploy (production)	Smoke test deployed service	2026-12-18T17:40:22.4772997Z [smoke-test] base URL: https://kasuwa-ledger.duckdns.org
+deploy (production)	Smoke test deployed service	2026-12-18T17:40:22.4773684Z [smoke-test] GET /health (expect HTTP 200)
+deploy (production)	Smoke test deployed service	2026-12-18T17:40:25.3618943Z [smoke-test] GET /health -> HTTP 200 PASS
+deploy (production)	Smoke test deployed service	2026-12-18T17:40:25.3655323Z [smoke-test] health check PASS
+deploy (production)	Smoke test deployed service	2026-12-18T17:40:25.3655687Z [smoke-test] GET /ready (expect HTTP 200)
+deploy (production)	Smoke test deployed service	2026-12-18T17:40:25.4240560Z [smoke-test] ERROR: GET /ready returned HTTP 500, expected 200
+deploy (production)	Smoke test deployed service	2026-12-18T17:40:25.4260027Z [smoke-test] ERROR: response body: {"detail":"BREAK_RELEASE enabled: this release is intentionally unhealthy"}
+deploy (production)	Smoke test deployed service	2026-12-18T17:40:25.4288684Z ##[error]Process completed with exit code 1.
+deploy (production)	Roll back over SSM	2026-12-18T17:40:26.1946589Z Sent rollback command d8ec5561-4a6e-4a5c-9002-54cc8360310a to i-095afdde8cd4ee61a
+deploy (production)	Roll back over SSM	2026-12-18T17:40:44.0131935Z 2026-12-18T17:40:26Z [rollback] checking out previous release sha-a847c69fa2bedb219a8e44e028499e3d346aa75d (a847c69fa2bedb219a8e44e028499e3d346aa75d)
+deploy (production)	Roll back over SSM	2026-12-18T17:40:44.0137825Z 2026-12-18T17:40:26Z [rollback] running deploy.sh for sha-a847c69fa2bedb219a8e44e028499e3d346aa75d
+deploy (production)	Roll back over SSM	2026-12-18T17:40:44.0155797Z 2026-12-18T17:40:42Z [deploy] deploy succeeded: sha-a847c69fa2bedb219a8e44e028499e3d346aa75d
+deploy (production)	Roll back over SSM	2026-12-18T17:40:44.0156389Z 2026-12-18T17:40:42Z [rollback] rollback succeeded: sha-a847c69fa2bedb219a8e44e028499e3d346aa75d
+deploy (production)	Roll back over SSM	2026-12-18T17:40:44.0156952Z SSM rollback command d8ec5561-4a6e-4a5c-9002-54cc8360310a succeeded
+deploy (production)	Smoke test rolled-back service	2026-12-18T17:40:44.0318132Z [smoke-test] TLS certificate verification disabled (CURL_INSECURE=true)
+deploy (production)	Smoke test rolled-back service	2026-12-18T17:40:44.0333389Z [smoke-test] base URL: https://kasuwa-ledger.duckdns.org
+deploy (production)	Smoke test rolled-back service	2026-12-18T17:40:44.0334370Z [smoke-test] GET /health (expect HTTP 200)
+deploy (production)	Smoke test rolled-back service	2026-12-18T17:40:44.0975495Z [smoke-test] GET /health -> HTTP 200 PASS
+deploy (production)	Smoke test rolled-back service	2026-12-18T17:40:44.1009686Z [smoke-test] health check PASS
+deploy (production)	Smoke test rolled-back service	2026-12-18T17:40:44.1010240Z [smoke-test] GET /ready (expect HTTP 200)
+deploy (production)	Smoke test rolled-back service	2026-12-18T17:40:44.2010694Z [smoke-test] GET /ready -> HTTP 200 PASS
+deploy (production)	Smoke test rolled-back service	2026-12-18T17:40:44.2075579Z [smoke-test] readiness check PASS
+deploy (production)	Smoke test rolled-back service	2026-12-18T17:40:44.2118249Z [smoke-test] POST /products (expect HTTP 201)
+deploy (production)	Smoke test rolled-back service	2026-12-18T17:40:44.3258859Z [smoke-test] POST /products -> HTTP 201 PASS
+deploy (production)	Smoke test rolled-back service	2026-12-18T17:40:44.3294103Z [smoke-test] created product id 3
+deploy (production)	Smoke test rolled-back service	2026-12-18T17:40:44.3294700Z [smoke-test] GET /products/3 (expect HTTP 200)
+deploy (production)	Smoke test rolled-back service	2026-12-18T17:40:44.3903672Z [smoke-test] GET /products/3 -> HTTP 200 PASS
+deploy (production)	Smoke test rolled-back service	2026-12-18T17:40:44.3969731Z [smoke-test] read-back product matches PASS
+deploy (production)	Smoke test rolled-back service	2026-12-18T17:40:44.3970746Z [smoke-test] DELETE /products/3 (expect HTTP 204)
+deploy (production)	Smoke test rolled-back service	2026-12-18T17:40:44.4844170Z [smoke-test] DELETE /products/3 -> HTTP 204 PASS
+deploy (production)	Smoke test rolled-back service	2026-12-18T17:40:44.4844796Z [smoke-test] deleted product id 3
+deploy (production)	Smoke test rolled-back service	2026-12-18T17:40:44.4845303Z [smoke-test] SMOKE TEST PASS
+deploy (production)	Keep workflow failed after rollback	2026-12-18T17:40:44.5019430Z ##[error]deploy or initial smoke test failed; rollback path ran and the workflow remains failed
+deploy (production)	Keep workflow failed after rollback	2026-12-18T17:40:44.5021066Z ##[error]Process completed with exit code 1.
+
+Clean revert deploy (PR #16 merge, sha-54089db8d8a104ac571d58aef163f32d420975f3): Deploy run 50353169283 SUCCESS - deploy.sh succeeded, smoke test PASS (/health 200, /ready 200, CRUD).

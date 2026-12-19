@@ -1,0 +1,18 @@
+﻿[smoke-test] TLS certificate verification disabled (CURL_INSECURE=true)
+[smoke-test] base URL: https://kasuwa-ledger.duckdns.org
+[smoke-test] GET /health (expect HTTP 200)
+[smoke-test] GET /health -> HTTP 200 PASS
+[smoke-test] health check PASS
+[smoke-test] GET /ready (expect HTTP 200)
+[smoke-test] GET /ready -> HTTP 200 PASS
+[smoke-test] readiness check PASS
+[smoke-test] POST /products (expect HTTP 201)
+[smoke-test] POST /products -> HTTP 201 PASS
+[smoke-test] created product id 1
+[smoke-test] GET /products/1 (expect HTTP 200)
+[smoke-test] GET /products/1 -> HTTP 200 PASS
+[smoke-test] read-back product matches PASS
+[smoke-test] DELETE /products/1 (expect HTTP 204)
+[smoke-test] DELETE /products/1 -> HTTP 204 PASS
+[smoke-test] deleted product id 1
+[smoke-test] SMOKE TEST PASS

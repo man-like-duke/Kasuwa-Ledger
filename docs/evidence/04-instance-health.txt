@@ -1,0 +1,24 @@
+=== cloud-init status (wait for first boot to finish) ===
+status: done
+cloud-init status: 0
+status: done
+=== swap ===
+NAME      TYPE SIZE USED PRIO
+/swapfile file   2G 8.1M   -1
+=== docker ===
+Docker version 29.10.2, build 57d3ebd
+Docker Compose version v5.8.1
+=== duckdns timer ===
+Fri 2026-12-18 16:09:53 UTC       46s Fri 2026-12-18 16:04:53 UTC 4min 13s ago kasuwa-duckdns-update.timer    kasuwa-duckdns-update.service
+=== listening ports (expect no :22) ===
+State  Recv-Q Send-Q Local Address:Port Peer Address:PortProcess                                   
+LISTEN 0      4096      127.0.0.54:53        0.0.0.0:*    users:(("systemd-resolve",pid=357,fd=17))
+LISTEN 0      4096   127.0.0.53%lo:53        0.0.0.0:*    users:(("systemd-resolve",pid=357,fd=15))
+LISTEN 0      4096         0.0.0.0:22        0.0.0.0:*    users:(("systemd",pid=1,fd=173))         
+LISTEN 0      4096            [::]:22           [::]:*    users:(("systemd",pid=1,fd=174))         
+=== IMDSv2 token check (expect 401 = token required) ===
+401
+=== nginx (should be inactive/disabled until first deploy) ===
+disabled
+inactive
+=== done ===

@@ -1,0 +1,68 @@
+# Kasuwa Ledger - Phase D: workflow-driven deploy (GitHub Actions)
+Run: Deploy #50347188201 (workflow_run after CI on main)
+Commit deployed: a847c69fa2bedb219a8e44e028499e3d346aa75d
+Previous tag recorded by deploy.sh: sha-24945cd400800cf3af8d08b9f56c0c0c10060a24
+Workflow conclusion: SUCCESS
+Environment: production (required reviewer approval)
+
+deploy (production)	Set up job	2026-12-18T17:21:59.7172879Z Complete job name: deploy (production)
+deploy (production)	Resolve release commit	2026-12-18T17:21:59.7765974Z ^[[36;1mecho "Resolved release $tag ($sha)"^[[0m
+deploy (production)	Resolve release commit	2026-12-18T17:22:00.2084596Z Resolved release sha-a847c69fa2bedb219a8e44e028499e3d346aa75d (a847c69fa2bedb219a8e44e028499e3d346aa75d)
+deploy (production)	Locate production instance	2026-12-18T17:22:05.0466409Z ^[[36;1mecho "Found production instance $instance_id"^[[0m
+deploy (production)	Locate production instance	2026-12-18T17:22:11.3777679Z Found production instance i-095afdde8cd4ee61a
+deploy (production)	Deploy over SSM	2026-12-18T17:22:11.3826698Z ^[[36;1mecho "Sent deploy command $command_id to $INSTANCE_ID for $RELEASE_TAG"^[[0m
+deploy (production)	Deploy over SSM	2026-12-18T17:22:11.3842848Z ^[[36;1m  echo "::error::SSM deploy command $command_id finished with status $status"^[[0m
+deploy (production)	Deploy over SSM	2026-12-18T17:22:11.3843640Z ^[[36;1mecho "SSM deploy command $command_id succeeded"^[[0m
+deploy (production)	Deploy over SSM	2026-12-18T17:22:12.2688367Z Sent deploy command 70603be3-fe2c-4479-b8ee-908907edf5c0 to i-095afdde8cd4ee61a for sha-a847c69fa2bedb219a8e44e028499e3d346aa75d
+deploy (production)	Deploy over SSM	2026-12-18T17:22:41.4248568Z 2026-12-18T17:22:15Z [deploy] recorded previous tag sha-24945cd400800cf3af8d08b9f56c0c0c10060a24
+deploy (production)	Deploy over SSM	2026-12-18T17:22:41.4249252Z 2026-12-18T17:22:15Z [deploy] fetching runtime configuration for sha-a847c69fa2bedb219a8e44e028499e3d346aa75d
+deploy (production)	Deploy over SSM	2026-12-18T17:22:41.4249729Z 2026-12-18T17:22:17Z [fetch-secrets] read 4 parameter(s) from SSM under /kasuwa/
+deploy (production)	Deploy over SSM	2026-12-18T17:22:41.4250260Z 2026-12-18T17:22:17Z [fetch-secrets] wrote /opt/kasuwa/.env (mode 600)
+deploy (production)	Deploy over SSM	2026-12-18T17:22:41.4250734Z 2026-12-18T17:22:17Z [deploy] installed kasuwa-https.conf.template for kasuwa-ledger.duckdns.org
+deploy (production)	Deploy over SSM	2026-12-18T17:22:41.4251907Z 2026-12-18T17:22:18Z [deploy] pulling compose images
+deploy (production)	Deploy over SSM	2026-12-18T17:22:41.4264746Z 2026-12-18T17:22:20Z [deploy] starting compose stack
+deploy (production)	Deploy over SSM	2026-12-18T17:22:41.4265315Z  Container kasuwa-ledger-prometheus-1 Running 
+deploy (production)	Deploy over SSM	2026-12-18T17:22:41.4265636Z  Container kasuwa-ledger-grafana-1 Running 
+deploy (production)	Deploy over SSM	2026-12-18T17:22:41.4265985Z  Container kasuwa-ledger-node-exporter-1 Running 
+deploy (production)	Deploy over SSM	2026-12-18T17:22:41.4266293Z  Container kasuwa-ledger-db-1 Running 
+deploy (production)	Deploy over SSM	2026-12-18T17:22:41.4266570Z  Container kasuwa-ledger-migrate-1 Recreate 
+deploy (production)	Deploy over SSM	2026-12-18T17:22:41.4266903Z  Container kasuwa-ledger-migrate-1 Recreated 
+deploy (production)	Deploy over SSM	2026-12-18T17:22:41.4267205Z  Container kasuwa-ledger-api-1 Recreate 
+deploy (production)	Deploy over SSM	2026-12-18T17:22:41.4267512Z  Container kasuwa-ledger-api-1 Recreated 
+deploy (production)	Deploy over SSM	2026-12-18T17:22:41.4267797Z  Container kasuwa-ledger-prometheus-1 Waiting 
+deploy (production)	Deploy over SSM	2026-12-18T17:22:41.4268067Z  Container kasuwa-ledger-db-1 Waiting 
+deploy (production)	Deploy over SSM	2026-12-18T17:22:41.4268384Z  Container kasuwa-ledger-prometheus-1 Healthy 
+deploy (production)	Deploy over SSM	2026-12-18T17:22:41.4268684Z  Container kasuwa-ledger-db-1 Healthy 
+deploy (production)	Deploy over SSM	2026-12-18T17:22:41.4268979Z  Container kasuwa-ledger-migrate-1 Starting 
+deploy (production)	Deploy over SSM	2026-12-18T17:22:41.4269260Z  Container kasuwa-ledger-migrate-1 Started 
+deploy (production)	Deploy over SSM	2026-12-18T17:22:41.4269535Z  Container kasuwa-ledger-migrate-1 Waiting 
+deploy (production)	Deploy over SSM	2026-12-18T17:22:41.4269874Z  Container kasuwa-ledger-migrate-1 Exited 
+deploy (production)	Deploy over SSM	2026-12-18T17:22:41.4270141Z  Container kasuwa-ledger-api-1 Starting 
+deploy (production)	Deploy over SSM	2026-12-18T17:22:41.4270423Z  Container kasuwa-ledger-api-1 Started 
+deploy (production)	Deploy over SSM	2026-12-18T17:22:41.4270771Z 2026-12-18T17:22:28Z [deploy] waiting for api to become healthy (timeout 180s)
+deploy (production)	Deploy over SSM	2026-12-18T17:22:41.4271128Z 2026-12-18T17:22:35Z [deploy] api is healthy
+deploy (production)	Deploy over SSM	2026-12-18T17:22:41.4271464Z 2026-12-18T17:22:35Z [deploy] installing systemd backup units
+deploy (production)	Deploy over SSM	2026-12-18T17:22:41.4271862Z 2026-12-18T17:22:36Z [deploy] deploy succeeded: sha-a847c69fa2bedb219a8e44e028499e3d346aa75d
+deploy (production)	Deploy over SSM	2026-12-18T17:22:41.4272309Z SSM deploy command 70603be3-fe2c-4479-b8ee-908907edf5c0 succeeded
+deploy (production)	Smoke test deployed service	2026-12-18T17:22:41.4392078Z [smoke-test] TLS certificate verification disabled (CURL_INSECURE=true)
+deploy (production)	Smoke test deployed service	2026-12-18T17:22:41.4401845Z [smoke-test] base URL: https://kasuwa-ledger.duckdns.org
+deploy (production)	Smoke test deployed service	2026-12-18T17:22:41.4402343Z [smoke-test] GET /health (expect HTTP 200)
+deploy (production)	Smoke test deployed service	2026-12-18T17:22:41.7231430Z [smoke-test] GET /health -> HTTP 200 PASS
+deploy (production)	Smoke test deployed service	2026-12-18T17:22:41.7257536Z [smoke-test] health check PASS
+deploy (production)	Smoke test deployed service	2026-12-18T17:22:41.7258124Z [smoke-test] GET /ready (expect HTTP 200)
+deploy (production)	Smoke test deployed service	2026-12-18T17:22:42.0293515Z [smoke-test] GET /ready -> HTTP 200 PASS
+deploy (production)	Smoke test deployed service	2026-12-18T17:22:42.0343185Z [smoke-test] readiness check PASS
+deploy (production)	Smoke test deployed service	2026-12-18T17:22:42.0373477Z [smoke-test] POST /products (expect HTTP 201)
+deploy (production)	Smoke test deployed service	2026-12-18T17:22:42.2874669Z [smoke-test] POST /products -> HTTP 201 PASS
+deploy (production)	Smoke test deployed service	2026-12-18T17:22:42.2900880Z [smoke-test] created product id 2
+deploy (production)	Smoke test deployed service	2026-12-18T17:22:42.2901278Z [smoke-test] GET /products/2 (expect HTTP 200)
+deploy (production)	Smoke test deployed service	2026-12-18T17:22:42.4994863Z [smoke-test] GET /products/2 -> HTTP 200 PASS
+deploy (production)	Smoke test deployed service	2026-12-18T17:22:42.5044630Z [smoke-test] read-back product matches PASS
+deploy (production)	Smoke test deployed service	2026-12-18T17:22:42.5045140Z [smoke-test] DELETE /products/2 (expect HTTP 204)
+deploy (production)	Smoke test deployed service	2026-12-18T17:22:42.6979538Z [smoke-test] DELETE /products/2 -> HTTP 204 PASS
+deploy (production)	Smoke test deployed service	2026-12-18T17:22:42.6980201Z [smoke-test] deleted product id 2
+deploy (production)	Smoke test deployed service	2026-12-18T17:22:42.6980539Z [smoke-test] SMOKE TEST PASS
+deploy (production)	Post Configure AWS credentials (OIDC)	﻿2026-12-18T17:22:42.7108562Z Post job cleanup.
+deploy (production)	Post Checkout release commit	﻿2026-12-18T17:22:42.7938245Z Post job cleanup.
+deploy (production)	Complete job	﻿2026-12-18T17:22:42.9506802Z Cleaning up orphan processes
+deploy (production)	Complete job	2026-12-18T17:22:42.9745445Z ##[warning]Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a. For more information see: https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/

@@ -1,0 +1,75 @@
+# Kasuwa Ledger - final AWS footprint verification
+Captured: 2026-12-18T19:06:44Z (UTC)
+Account: <ACCOUNT_ID> (redacted)
+Region: us-east-1
+Baseline: ~/kasuwa-baseline.txt (2026-12-18T15:25:02Z)
+
+## Outcome
+
+The billable Kasuwa Ledger production environment is gone. Two S3 buckets and all four
+`/kasuwa/*` SSM parameters were removed. At the user's explicit direction, the zero-cost IAM
+roles, GitHub OIDC provider and AWS Budget were retained; therefore this is a **zero billable
+footprint**, not a literal zero-IAM-object footprint.
+
+## Final inventory (authoritative service APIs)
+
+| Resource type | Kasuwa result | Command / evidence |
+|---|---|---|
+| EC2 instances (live) | 0 pending/running/stopping/stopped/shutting-down | `aws ec2 describe-instances` with non-terminated state filter -> 0 |
+| EC2 terminated record | i-095afdde8cd4ee61a remains visible as `terminated` | Transient EC2 API record; not running, no volume, no ENI, not billable |
+| EBS volumes | 0 | `aws ec2 describe-volumes` -> 0 |
+| Elastic IPs | 0 | `aws ec2 describe-addresses` -> 0 |
+| NAT gateways | 0 | `aws ec2 describe-nat-gateways` -> 0 |
+| Network interfaces | 0 | `aws ec2 describe-network-interfaces` -> 0 |
+| Kasuwa VPC | 0 | Only pre-existing default vpc-05cf4a82b14f9c360 remains |
+| Kasuwa security groups | 0 | Only pre-existing default sg-04607e2346a9b237d remains |
+| EBS snapshots tagged Kasuwa | 0 | `aws ec2 describe-snapshots --owner-ids self` with Project=kasuwa-ledger -> 0 |
+| Instance profiles | 0 | `aws iam list-instance-profiles` -> 0 |
+| S3 buckets | 0 | `aws s3api list-buckets` -> [] |
+| SSM parameters | 0 | `aws ssm describe-parameters` -> [] |
+| SSM managed instances | 0 | `aws ssm describe-instance-information` -> 0 |
+| AWS Budget | 1 retained: kasuwa-ledger-monthly | `aws budgets describe-budgets` -> one $5/month COST budget, $0 cost |
+| GitHub OIDC provider | 1 retained: token.actions.githubusercontent.com | Tagged Project=kasuwa-ledger; created by this deployment |
+| Kasuwa IAM roles | 2 retained: kasuwa-plan, kasuwa-deploy | Tagged Project=kasuwa-ledger; trust limited to this repository |
+
+## Resources created and then deleted
+
+- EC2 instance i-095afdde8cd4ee61a, EBS volume vol-08dac0a0feef7f1f1.
+- VPC vpc-0db31d7d967fd3a14, subnet, route table, route, internet gateway and both Kasuwa SGs.
+- Production IAM role kasuwa-prod-ssm-role, inline policy, SSM managed-policy attachment and
+  instance profile kasuwa-prod-instance-profile.
+- S3 state bucket kasuwa-ledger-tfstate-<ACCOUNT_ID> (including prod/terraform.tfstate and history).
+- S3 backup bucket kasuwa-ledger-backups-<ACCOUNT_ID> (including kasuwa-20261218T175922Z.sql.gz).
+- SSM parameters /kasuwa/db_password, /kasuwa/secret_key, /kasuwa/grafana_admin_password,
+  /kasuwa/duckdns_token.
+
+## Resources intentionally retained at the user's direction (all $0)
+
+- IAM role kasuwa-plan (inline state-bucket-access, attached ReadOnlyAccess).
+- IAM role kasuwa-deploy (inline deploy-over-ssm).
+- GitHub Actions OIDC provider arn:aws:iam::<ACCOUNT_ID>:oidc-provider/token.actions.githubusercontent.com.
+- AWS Budget kasuwa-ledger-monthly ($5/month limit; budget configuration itself is free).
+
+## Pre-existing / unrelated resources left untouched
+
+- Default VPC vpc-05cf4a82b14f9c360 and its default security group.
+- IAM user Pope.
+- AWS service-linked roles AWSServiceRoleForAPIGateway, AWSServiceRoleForSupport,
+  AWSServiceRoleForTrustedAdvisor.
+- AWSServiceRoleForResourceExplorer (AWS service-linked role that appeared during the session;
+  not tagged for Kasuwa and not modified).
+- AWS-managed KMS keys alias/aws/ebs and alias/aws/ssm (service-managed, not deletable).
+- No secure-notes-api or other project resource was modified or deleted.
+
+## Notes
+
+- EC2 retains terminated-instance metadata for a short period; the instance is not billable and
+  has no attached EBS volume or ENI. A final read-only recheck at 2026-12-19T05:48:39Z returned
+  non-terminated EC2=0, volumes=0, EIPs=0, NAT=0, ENIs=0, Kasuwa SGs/VPCs=0, snapshots=0,
+  instance profiles=0, S3 buckets=0, SSM parameters=0, SSM managed instances=0; the retained
+  roles, OIDC provider and budget were unchanged. The terminated instance record had expired
+  from the EC2 API by that recheck.
+- The Resource Groups Tagging API may briefly return stale ARNs for the already-deleted instance,
+  volume and security group. Authoritative EC2 service APIs return 0 for each of them.
+- The only ongoing Kasuwa-related AWS cost is $0: retained IAM roles, OIDC provider and Budget
+  have no charge; no compute, EBS, S3, EIP or NAT resource remains.
