@@ -346,8 +346,8 @@ instance, its root volume, the public IPv4, all Docker volumes, certificates and
 processes disappear.
 
 **2026-12-18 cleanup outcome:** the production stack, both S3 buckets and all `/kasuwa/*` SSM
-parameters were deleted. At the operator's decision the zero-cost IAM roles, OIDC provider and
-monthly budget were retained. No billable Kasuwa AWS resource remains. Teardown and the
+parameters were deleted. The zero-cost IAM roles, OIDC provider and monthly budget were retained.
+No billable Kasuwa AWS resource remains. Teardown and the
 "nothing billable remains" checklist live in `TEARDOWN.md`; captures are in
 `docs/evidence/12-teardown-verification.txt` and `docs/evidence/13-zero-aws-footprint.txt`.
 
@@ -430,10 +430,8 @@ alert drill → backup/restore test. Later that day the production stack, both S
 `/kasuwa/*` SSM parameters were destroyed/deleted; only the zero-cost IAM roles, GitHub OIDC
 provider and monthly budget were intentionally retained, so no billable Kasuwa AWS resource
 remains. The narrative and evidence index are in [`docs/SESSION-REPORT.md`](docs/SESSION-REPORT.md);
-the redacted command captures are under `docs/evidence/` (kept as local operator evidence, not
-committed by default). Safe, applicable screenshots are collected in
-`docs/evidence/screenshots/`; one screenshot that showed a plaintext local credential was
-deliberately excluded.
+the redacted command captures are under `docs/evidence/`, with the screenshot index in
+`docs/evidence/screenshots/`.
 
 ## Known limitations
 

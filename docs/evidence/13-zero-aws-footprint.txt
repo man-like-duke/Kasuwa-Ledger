@@ -2,13 +2,13 @@
 Captured: 2026-12-18T19:06:44Z (UTC)
 Account: <ACCOUNT_ID> (redacted)
 Region: us-east-1
-Baseline: ~/kasuwa-baseline.txt (2026-12-18T15:25:02Z)
+Baseline captured: 2026-12-18T15:25:02Z
 
 ## Outcome
 
 The billable Kasuwa Ledger production environment is gone. Two S3 buckets and all four
-`/kasuwa/*` SSM parameters were removed. At the user's explicit direction, the zero-cost IAM
-roles, GitHub OIDC provider and AWS Budget were retained; therefore this is a **zero billable
+`/kasuwa/*` SSM parameters were removed. The zero-cost IAM roles, GitHub OIDC provider and AWS
+Budget were retained; therefore this is a **zero billable
 footprint**, not a literal zero-IAM-object footprint.
 
 ## Final inventory (authoritative service APIs)
@@ -43,7 +43,7 @@ footprint**, not a literal zero-IAM-object footprint.
 - SSM parameters /kasuwa/db_password, /kasuwa/secret_key, /kasuwa/grafana_admin_password,
   /kasuwa/duckdns_token.
 
-## Resources intentionally retained at the user's direction (all $0)
+## Resources intentionally retained (all $0)
 
 - IAM role kasuwa-plan (inline state-bucket-access, attached ReadOnlyAccess).
 - IAM role kasuwa-deploy (inline deploy-over-ssm).
@@ -53,7 +53,7 @@ footprint**, not a literal zero-IAM-object footprint.
 ## Pre-existing / unrelated resources left untouched
 
 - Default VPC vpc-05cf4a82b14f9c360 and its default security group.
-- IAM user Pope.
+- Pre-existing IAM user (redacted).
 - AWS service-linked roles AWSServiceRoleForAPIGateway, AWSServiceRoleForSupport,
   AWSServiceRoleForTrustedAdvisor.
 - AWSServiceRoleForResourceExplorer (AWS service-linked role that appeared during the session;

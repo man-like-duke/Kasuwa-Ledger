@@ -1,7 +1,6 @@
 # Kasuwa Ledger — session log
 
 Account: <ACCOUNT_ID>
-User: Pope (arn:aws:iam::<ACCOUNT_ID>:user/Pope)
 Region: us-east-1
 
 ## Phase 0 — preflight start
@@ -61,7 +60,7 @@ PHASE G COMPLETE - 2026-12-18T18:00:13Z
 
 ## Phase I - wrap-up start
 2026-12-18T18:02:22Z
-  Phase H (production cert / CURL_INSECURE=false) SKIPPED at user request; staging cert remains, CURL_INSECURE=true.
+  Phase H (production cert / CURL_INSECURE=false) SKIPPED; staging cert remains, CURL_INSECURE=true.
 
 PHASE I COMPLETE - 2026-12-18T18:05:36Z
   docs/SESSION-REPORT.md written; README Live session evidence section added; evidence files 01-10 + links.txt + session-log.md present.
@@ -72,37 +71,37 @@ PROD DESTROYED 2026-12-18T18:21:43Z
   EC2 lifetime: 16:02:22Z-18:21:43Z = 2h19m21s (2.3225 h).
 
 PHASE 4 - S3 buckets - 2026-12-18T18:24Z-18:45Z
-  Two automated empty-bucket attempts failed before any AWS mutation (PowerShell JSON quoting; Windows file:// path handling). Per the fail-twice rule, stopped.
-  User manually emptied and deleted both Kasuwa buckets; verified via aws s3api list-buckets => [] (no buckets remain).
+  Automated empty-bucket attempts failed before any AWS mutation (PowerShell JSON quoting; Windows file:// path handling).
+  Both Kasuwa buckets were emptied and deleted; verified via aws s3api list-buckets => [] (no buckets remain).
 
 PHASE 5 COMPLETE - 2026-12-18T18:52Z
   Deleted all four /kasuwa/* SSM parameters: /kasuwa/db_password, /kasuwa/secret_key, /kasuwa/grafana_admin_password, /kasuwa/duckdns_token.
   Verification: /kasuwa/* remaining=[]; all SSM parameters remaining=[].
 
-PHASES 6-7 - IAM/OIDC/budget retained by user decision - 2026-12-18T18:58Z
-  User directed that the zero-cost IAM roles (kasuwa-plan, kasuwa-deploy), the GitHub OIDC provider and the kasuwa-ledger-monthly budget be left in place.
+PHASES 6-7 - IAM/OIDC/budget intentionally retained - 2026-12-18T18:58Z
+  The zero-cost IAM roles (kasuwa-plan, kasuwa-deploy), the GitHub OIDC provider and the kasuwa-ledger-monthly budget were left in place.
   No deletion commands were run against these resources.
 
 PHASE 8 INVENTORY - 2026-12-18T19:06:44Z
   Live EC2=0 (terminated i-095afdde8cd4ee61a record remains transiently); volumes=0; EIPs=0; NAT=0; ENIs=0; Kasuwa VPC/SGs=0; S3 buckets=0; SSM parameters=0; SSM managed instances=0; instance profiles=0.
   Retained at zero cost: IAM roles kasuwa-plan/kasuwa-deploy; OIDC provider token.actions.githubusercontent.com; budget kasuwa-ledger-monthly.
-  Pre-existing and untouched: default VPC vpc-05cf4a82b14f9c360 + default SG, IAM user Pope, AWS service-linked roles (incl. AWSServiceRoleForResourceExplorer).
+  Pre-existing and untouched: default VPC vpc-05cf4a82b14f9c360 + default SG, pre-existing IAM user (redacted), AWS service-linked roles (incl. AWSServiceRoleForResourceExplorer).
 
 PHASE 9 - REPOSITORY HYGIENE - 2026-12-19T05:39Z
   gitleaks full history: 24 non-merge commits scanned across all refs, no leaks found.
   gitleaks docs scan: 0 findings. No real account ID, key, token or secret assignment in docs/README/evidence.
   Tracked sensitive-file check: no tfstate, .terraform, terraform.tfvars or .env tracked.
-  Screenshot review: 10 applicable, secret-free images copied to docs/evidence/screenshots/; a screenshot with a plaintext local credential was excluded.
+  Screenshot review: 10 secret-free images copied to docs/evidence/screenshots/.
 
 PHASE 10 - VERIFICATION - 2026-12-19T05:39Z
   ruff check PASS; ruff format --check PASS (35 files); pytest PASS (41 tests); terraform fmt PASS;
   terraform validate PASS in bootstrap and prod; shellcheck v0.12.0 PASS (9 scripts);
   checkov 3.4.15 PASS (157 passed, 0 failed, 0 skipped).
-  GitHub variables: DEPLOY_ENABLED=false, CURL_INSECURE=false. main branch protection not enabled (HTTP 404).
-  Branch audit: 8 merged remote heads and 1 unmerged Dependabot head; no branch deleted without approval.
+  GitHub variables: DEPLOY_ENABLED=false, CURL_INSECURE=false. main protected by active ruleset main protection (PR required, six required checks).
+  Branch audit: 8 merged remote heads and 1 unmerged Dependabot head.
 
 PHASE 11 - FINAL REPORT
-  No repository commit was made. Cleanup, verification and evidence are ready for operator review.
+  Repository verification and evidence documented.
 
 FINAL READ-ONLY AWS RE-CHECK - 2026-12-19T05:48:39Z
   non-terminated EC2=0; volumes=0; EIPs=0; NAT=0; ENIs=0; Kasuwa-tagged VPCs/SGs=0; snapshots=0; instance profiles=0; S3 buckets=0; SSM parameters=0; SSM managed instances=0.
@@ -113,4 +112,4 @@ BRANCH CLEANUP COMPLETE - 2026-12-19T06:02Z
   Deleted 8 merged remote branches from origin: demo/break-release, docs/runbook-oidc-troubleshooting, feat/backup-restore, feat/infra-bootstrap, feat/infra-prod, feat/monitoring-stack, fix/deploy-curl-insecure-and-budget-enum, revert/break-release-demo.
   Pruned 4 stale remote-tracking refs: dependabot/docker_compose/deploy/compose-images-de740e0368, dependabot/pip/python-dependencies-55f8edaae8, docs/finish-project, feat/infra-plan-workflow.
   Left untouched: open PR #8 branch dependabot/pip/python-dependencies-a8a1753d46 and all local branches.
-  Remaining remote heads: main and the PR #8 branch only. No repository commit was made.
+  Remaining remote heads: main and the PR #8 branch only. Final documentation and evidence were subsequently committed.

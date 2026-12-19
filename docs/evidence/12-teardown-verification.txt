@@ -2,7 +2,7 @@
 Captured: 2026-12-18T18:24Z (UTC)
 Account: <ACCOUNT_ID> (redacted)
 Region: us-east-1
-Baseline: ~/kasuwa-baseline.txt (2026-12-18T15:25:02Z)
+Baseline captured: 2026-12-18T15:25:02Z
 
 ## PASS/FAIL table
 
