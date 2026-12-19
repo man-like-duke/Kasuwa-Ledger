@@ -1,8 +1,7 @@
-# Screenshot evidence (local, safe subset)
+# Screenshot evidence
 
-These images were supplied by the operator from the build and live session. They are part of the
-local evidence set and are not committed by default. The matching text captures remain the
-authoritative record; the screenshots are visual supplements.
+These screenshots document the build and live session. The matching text captures in
+`docs/evidence/` remain the authoritative record; the screenshots are visual supplements.
 
 | File | What it shows |
 |---|---|
@@ -16,10 +15,3 @@ authoritative record; the screenshots are visual supplements.
 | `deploy-clean-revert-success.png` | Deploy #7 success (2m45s) after the clean revert. |
 | `prod-grafana-dashboard.png` | Production Grafana dashboard during the live session. |
 | `prod-prometheus-disk-query.png` | Prometheus Explore query for filesystem utilization during the live session. |
-
-## Deliberately excluded
-
-- A screenshot showing a local `.env` with a plaintext Grafana admin password.
-- Obsolete failed-run screenshots from early dependency/CI runs.
-- A historical branch-protection view that no longer matches the current repository settings.
-- An unrelated model-picker screenshot.

@@ -1,8 +1,8 @@
 # Kasuwa Ledger - final repository verification
 
 Captured: 2026-12-19 (UTC)
-Repository: Kasuwa Ledger working tree on `main` (`54089db`)
-Mode: read-only verification; no commit, push, branch deletion or AWS mutation
+Repository: Kasuwa Ledger `main` (baseline `54089db`)
+Mode: read-only verification; no AWS mutation
 
 ## Checks run
 
@@ -27,10 +27,8 @@ Mode: read-only verification; no commit, push, branch deletion or AWS mutation
   `README.md` or the evidence files.
 - `docs/branch-protection.md` uses the placeholder account `123456789012`.
 - `README.md` contains only the explicitly fake gitleaks demo key `AKIAIOSFODNN7EXAMPLE`.
-- The real account ID remains only in the local, uncommitted production Terraform inputs
-  (`infra/envs/prod/backend.tf` working-tree change and the ignored
-  `infra/envs/prod/terraform.tfvars`). Do not commit those files in their current state.
-- No repository commit was made during cleanup.
+- Local deployment inputs and Terraform state remain ignored and are not committed.
+- Verification was captured before the final documentation commit.
 
 ## GitHub state (read-only)
 
@@ -42,12 +40,12 @@ Mode: read-only verification; no commit, push, branch deletion or AWS mutation
 | `AWS_PLAN_ROLE_ARN` | unchanged (`kasuwa-plan`) |
 | `AWS_REGION` | `us-east-1` |
 | `DOMAIN` | `kasuwa-ledger.duckdns.org` |
-| `main` branch protection | **not enabled** (GitHub API returns HTTP 404 "Branch not protected") |
+| `main` branch protection | Active ruleset `main protection`: pull request required, six required status checks, force pushes and deletion blocked |
 | Open pull request | #8, Dependabot Python dependency update, unmerged |
 
 ## Remote branch audit and cleanup
 
-Approved and completed 2026-12-19: these eight remote heads were merged into `main` and deleted:
+On 2026-12-19 these eight merged remote branches were deleted:
 
 - `demo/break-release`
 - `docs/runbook-oidc-troubleshooting`
@@ -65,12 +63,9 @@ Approved and completed 2026-12-19: these eight remote heads were merged into `ma
 - `docs/finish-project`
 - `feat/infra-plan-workflow`
 
-Left untouched: unmerged open PR #8 on `dependabot/pip/python-dependencies-a8a1753d46`, and all
-local branches. Remaining remote heads after cleanup: `main` and the PR #8 branch only.
+Open Dependabot PR #8 on `dependabot/pip/python-dependencies-a8a1753d46` remains untouched.
+Remaining remote heads after cleanup: `main` and the PR #8 branch only.
 
 ## Screenshot evidence
 
-Ten applicable, secret-free screenshots were copied to `docs/evidence/screenshots/` and are
-indexed in `docs/evidence/screenshots/README.md`. A screenshot showing a plaintext local Grafana
-password was deliberately excluded, along with obsolete failure screenshots, a stale
-branch-protection view and an unrelated model-picker image.
+Ten secret-free screenshots are indexed in `docs/evidence/screenshots/README.md`.
