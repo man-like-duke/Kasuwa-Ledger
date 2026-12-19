@@ -1,0 +1,37 @@
+# Kasuwa Ledger - Phase 2 teardown verification
+Captured: 2026-12-18T18:24Z (UTC)
+Account: <ACCOUNT_ID> (redacted)
+Region: us-east-1
+Baseline: ~/kasuwa-baseline.txt (2026-12-18T15:25:02Z)
+
+## PASS/FAIL table
+
+| Check | Command (read-only) | Expected | Observed | Result |
+|---|---|---|---|---|
+| No running/stopped Kasuwa instances | aws ec2 describe-instances | 0 live | i-095afdde8cd4ee61a is state=terminated (StateTransitionReason: User initiated 2026-12-18 18:21:43 GMT); 0 pending/running/stopping/stopped/shutting-down | PASS |
+| No unattached Kasuwa EBS volumes | aws ec2 describe-volumes | 0 | 0 volumes | PASS |
+| No Kasuwa Elastic IPs | aws ec2 describe-addresses | 0 | 0 addresses | PASS |
+| No Kasuwa NAT gateways | aws ec2 describe-nat-gateways | 0 | 0 NAT gateways | PASS |
+| No Kasuwa network interfaces | aws ec2 describe-network-interfaces | 0 | 0 ENIs | PASS |
+| No Kasuwa VPC | aws ec2 describe-vpcs | none except pre-existing default | Only vpc-05cf4a82b14f9c360 (default, 172.31.0.0/16); Kasuwa vpc-0db31d7d967fd3a14 absent | PASS |
+| No Kasuwa security groups | aws ec2 describe-security-groups | none except pre-existing default | Only sg-04607e2346a9b237d (default SG in pre-existing default VPC); Kasuwa SGs sg-011abf95c7826aefb and sg-0a4f385fe67ed141e absent | PASS |
+| No Kasuwa SSM managed instance | aws ssm describe-instance-information | 0 | 0 managed instances (empty list) | PASS |
+
+## Baseline comparison
+
+Pre-existing resources still present and untouched:
+- Default VPC vpc-05cf4a82b14f9c360 (172.31.0.0/16), matching baseline.
+- Default security group sg-04607e2346a9b237d in that default VPC (standard companion of the
+  pre-existing default VPC; carries no Kasuwa tag and is not managed by Kasuwa).
+
+Kasuwa production resources removed:
+- EC2 instance i-095afdde8cd4ee61a -> state=terminated; non-terminated count=0.
+- EBS volume vol-08dac0a0feef7f1f1 -> absent (count=0).
+- VPC vpc-0db31d7d967fd3a14, subnet subnet-00d641f63cea77ae6,
+  route table rtb-0a788c8b5af3e1198, internet gateway igw-0bfda3f819d7cf498,
+  security groups sg-011abf95c7826aefb and sg-0a4f385fe67ed141e -> all count=0.
+- Primary ENI eni-0acb772feca532a5c -> count=0.
+
+Note: EC2 keeps a terminated instance record visible to DescribeInstances for a short period
+after termination; it is not running, not billable, and has no attached volume or network interface.
+No resource was deleted or modified during this verification.

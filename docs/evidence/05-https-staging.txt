@@ -1,0 +1,19 @@
+# Kasuwa Ledger — HTTPS staging setup (Phase C step 2)
+Captured: 2026-12-18T16:47:09Z
+
+setup-https.sh (CERTBOT_STAGING=true, DOMAIN=kasuwa-ledger.duckdns.org) completed.
+
+certbot:
+  Successfully received certificate.
+  saved: /etc/letsencrypt/live/kasuwa-ledger.duckdns.org/fullchain.pem
+  certbot renew --dry-run: all simulated renewals succeeded
+
+HTTP -> HTTPS:
+  HTTP/1.1 301 Moved Permanently
+  Location: https://kasuwa-ledger.duckdns.org/
+
+Certificate issuer (STAGING):
+  issuer=C = US, O = Let's Encrypt, CN = (STAGING) Baloney Bulgur YE2
+  subject=CN = kasuwa-ledger.duckdns.org
+
+HTTPS /health: 200

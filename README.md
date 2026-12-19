@@ -325,7 +325,9 @@ public IPv4 address, `us-east-1`). Prices move; treat these as order-of-magnitud
 | Budget + IAM + OIDC + IGW/route | free | budget alerts are free |
 
 **Steady state ≈ $0.015/hr**, so a typical 4-hour review session costs **≈ $0.06** and a full
-24-hour day **≈ $0.37**. Leaving it on all month is **≈ $12.50**.
+24-hour day **≈ $0.37**. Leaving it on all month is **≈ $12.50**. The 2026-12-18 live session ran
+for 2h19m21s (16:02:22Z–18:21:43Z): roughly **$0.04** of EC2 compute plus about **$0.004** of
+EBS/related charges.
 
 How cost is kept low:
 
@@ -336,12 +338,18 @@ How cost is kept low:
   monthly budget alarm warns at 80% actual / 100% forecast but does **not** cap spending.
 - Containers are memory-capped to fit 1 GB and logs are size-capped.
 
-**What remains after `terraform destroy`:** only the bootstrap layer — the **state bucket** and the
-**backups bucket** (both `prevent_destroy`, so destroy refuses to remove them), the **budget**,
-the **GitHub OIDC provider** and the two **IAM roles**. Buckets and roles are free; the only
-ongoing cost is a few cents of S3 storage and the (free) budget alarm. The instance, its root
-volume, the public IPv4, all Docker volumes, certificates and any running processes disappear.
-Teardown and the "nothing billable remains" checklist live in `TEARDOWN.md`.
+**What a bare `terraform destroy` leaves:** the bootstrap layer — the **budget**, the **GitHub
+OIDC provider** and the two **IAM roles** — plus the two `prevent_destroy` S3 buckets. Terraform
+refuses to delete those buckets; a full cleanup empties and deletes them separately. The roles,
+OIDC provider and budget are free; keeping the two buckets costs a few cents of S3 storage. The
+instance, its root volume, the public IPv4, all Docker volumes, certificates and any running
+processes disappear.
+
+**2026-12-18 cleanup outcome:** the production stack, both S3 buckets and all `/kasuwa/*` SSM
+parameters were deleted. At the operator's decision the zero-cost IAM roles, OIDC provider and
+monthly budget were retained. No billable Kasuwa AWS resource remains. Teardown and the
+"nothing billable remains" checklist live in `TEARDOWN.md`; captures are in
+`docs/evidence/12-teardown-verification.txt` and `docs/evidence/13-zero-aws-footprint.txt`.
 
 ## Break it on purpose
 
@@ -410,7 +418,22 @@ From an empty AWS account to a live, monitored ledger:
    (staging first, then `CERTBOT_STAGING=false` for production).
 7. **Verify** — `smoke-test.sh` (runs in the deploy workflow), `make drill`, `Backup verify`
    workflow, Grafana over SSM port-forward.
-8. **Tear down** — follow `TEARDOWN.md` and leave only the two bootstrap buckets.
+8. **Tear down** — follow `TEARDOWN.md`. Destroy production; for a full removal, empty/delete both
+   bootstrap buckets and remove the `/kasuwa/*` SSM parameters. The IAM/OIDC/budget layer is free
+   and can be left in place or removed with the rest.
+
+## Live session evidence
+
+The whole stack was built and drilled in one recorded live session on 2026-12-18: bootstrap →
+production apply → first deploy → HTTPS staging → OIDC workflow deploy → auto-rollback drill →
+alert drill → backup/restore test. Later that day the production stack, both S3 buckets and all
+`/kasuwa/*` SSM parameters were destroyed/deleted; only the zero-cost IAM roles, GitHub OIDC
+provider and monthly budget were intentionally retained, so no billable Kasuwa AWS resource
+remains. The narrative and evidence index are in [`docs/SESSION-REPORT.md`](docs/SESSION-REPORT.md);
+the redacted command captures are under `docs/evidence/` (kept as local operator evidence, not
+committed by default). Safe, applicable screenshots are collected in
+`docs/evidence/screenshots/`; one screenshot that showed a plaintext local credential was
+deliberately excluded.
 
 ## Known limitations
 

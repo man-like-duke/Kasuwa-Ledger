@@ -1,0 +1,28 @@
+﻿# Kasuwa Ledger - Phase F: alert drill
+Captured: 12/18/2026 18:55:08.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+Instance: i-095afdde8cd4ee61a (over SSM)
+
+=== STATUS: Success ===
+
+=== alert drill starting 2026-12-18T17:52:19Z ===
+=== alert drill finished rc=0 ===
+=== api back up? ===
+NAME                  IMAGE                                                                              COMMAND                  SERVICE   CREATED         STATUS                    PORTS
+kasuwa-ledger-api-1   ghcr.io/man-like-duke/kasuwa-ledger:sha-54089db8d8a104ac571d58aef163f32d420975f3   "uvicorn app.main:apï¿½"   api       4 minutes ago   Up 16 seconds (healthy)   127.0.0.1:8000->8000/tcp
+/ready -> 200
+
+
+
+=== STDERR ===
+[drill] checking that Prometheus is reachable inside the compose network
+[drill] stopping api
+ Container kasuwa-ledger-api-1 Stopping 
+ Container kasuwa-ledger-api-1 Stopped 
+[drill] KasuwaApiDown: firing (76s)
+[drill] starting api
+ Container kasuwa-ledger-api-1 Starting 
+ Container kasuwa-ledger-api-1 Started 
+[drill] KasuwaApiDown: resolved (92s)
+[drill] drill passed
+
+

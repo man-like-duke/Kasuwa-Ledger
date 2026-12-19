@@ -1,0 +1,10 @@
+# Kasuwa Ledger — bootstrap outputs (redacted)
+Captured: 2026-12-18T15:38:00Z  (apply completed)
+
+Account ID redacted as <ACCOUNT_ID>.
+
+aws_region = "us-east-1"
+backups_bucket_name = "kasuwa-ledger-backups-<ACCOUNT_ID>"
+deploy_role_arn = "arn:aws:iam::<ACCOUNT_ID>:role/kasuwa-deploy"
+plan_role_arn = "arn:aws:iam::<ACCOUNT_ID>:role/kasuwa-plan"
+state_bucket_name = "kasuwa-ledger-tfstate-<ACCOUNT_ID>"

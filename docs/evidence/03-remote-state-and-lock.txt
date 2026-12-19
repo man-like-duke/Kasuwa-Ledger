@@ -1,0 +1,16 @@
+# Kasuwa Ledger — prod apply outputs + remote state (redacted)
+Captured: 2026-12-18T17:03:39Z
+
+## Outputs
+instance_id = "i-095afdde8cd4ee61a"
+public_dns  = "ec2-44-214-136-76.compute-1.amazonaws.com"
+public_ip   = "44.214.136.76"
+
+## Remote state
+State bucket : kasuwa-ledger-tfstate-<ACCOUNT_ID>
+State key    : prod/terraform.tfstate (54,573 bytes)
+Backend      : S3, encrypt = true, use_lockfile = true (S3-native locking)
+
+The state bucket is versioned (SSE-S3, public-access blocked, deny-insecure-transport).
+Terraform takes an S3-native lock (.tflock) during plan/apply and releases it on completion.
+The backups bucket is present and empty until the first backup runs.

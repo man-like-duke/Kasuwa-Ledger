@@ -1,0 +1,25 @@
+Kasuwa Ledger - session links (2026-12-18)
+
+Repository
+- https://github.com/man-like-duke/Kasuwa-Ledger
+
+Pull requests
+- PR #13 (fix: CURL_INSECURE smoke tests, budget FORECASTED, POSIX SSM commands, ssm:GetParametersByPath, immutable OIDC subjects): https://github.com/man-like-duke/Kasuwa-Ledger/pull/13
+- PR #14 (docs: OIDC troubleshooting in runbook): https://github.com/man-like-duke/Kasuwa-Ledger/pull/14
+
+Workflow runs
+- Infra plan (PR #13, OIDC fixed, commit 46cee67): https://github.com/man-like-duke/Kasuwa-Ledger/actions/runs/50345786687
+- CI on main (merge of PR #14): https://github.com/man-like-duke/Kasuwa-Ledger/actions/runs/50346972127
+- Deploy on main (workflow_run, approved via production environment, commit a847c69): https://github.com/man-like-duke/Kasuwa-Ledger/actions/runs/50347188201
+
+Environment
+- production: https://github.com/man-like-duke/Kasuwa-Ledger/deployments/activity_log?environments_filter=production
+
+Live service
+- https://kasuwa-ledger.duckdns.org/health
+- https://kasuwa-ledger.duckdns.org/ready
+
+- PR #15 (demo: BREAK_RELEASE=true auto-rollback drill, to be reverted): https://github.com/man-like-duke/Kasuwa-Ledger/pull/15
+- Deploy rollback drill run (PR #15 demo, workflow failed by design after auto-rollback): https://github.com/man-like-duke/Kasuwa-Ledger/actions/runs/50351431169
+- PR #16 (revert BREAK_RELEASE demo override): https://github.com/man-like-duke/Kasuwa-Ledger/pull/16
+- Clean revert deploy run (PR #16 merge, sha-54089db): https://github.com/man-like-duke/Kasuwa-Ledger/actions/runs/50353169283
