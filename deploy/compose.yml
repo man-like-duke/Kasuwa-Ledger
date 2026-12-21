@@ -17,7 +17,7 @@ x-app-image: &app-image
 
 services:
   db:
-    image: postgres:16-alpine
+    image: postgres:19-alpine
     restart: unless-stopped
     mem_limit: 192m
     # Tuned for a 192 MB cgroup: the stock 128 MB shared_buffers would risk the OOM killer.
